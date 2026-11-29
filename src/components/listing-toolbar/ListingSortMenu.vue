@@ -74,6 +74,7 @@
         <ListingViewModeRow
           v-if="!fixedView"
           :model-value="viewMode"
+          :views="views"
           @update:model-value="(value) => emit('view-mode', value)"
         />
         <GridSizeSlider
@@ -99,14 +100,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useLibrarySorting } from "@/composables/useLibrarySorting";
 import type { GridSizeControls } from "@/helpers/grid_size";
+import { sortDirectionIcon } from "@/helpers/sort_options";
 import { SortDirection, type SortOptionInfo } from "@/plugins/api/interfaces";
-import { ArrowDown, ArrowUp, ArrowUpDown } from "@lucide/vue";
+import { ArrowUpDown } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   MENU_SECTION_LABEL_CLASS,
   VIEW_MODES,
-  type ListingViewMode,
+  type ListingViewOption,
 } from "./constants";
 import ListingViewModeRow from "./ListingViewModeRow.vue";
 
@@ -114,21 +116,29 @@ import ListingViewModeRow from "./ListingViewModeRow.vue";
  * A library page's sort menu: picking the sort it is on flips its order, and
  * unless the page fixes the view, the menu picks that too.
  */
-const props = defineProps<{
-  options: SortOptionInfo[];
-  sortBy: string;
-  viewMode: string;
-  // the page picks the view itself: only the thumbs view's controls show
-  fixedView?: boolean;
-  // the cover size and action buttons, shown under the thumbs view
-  gridControls?: GridSizeControls;
-  // a phone has room for the icon only
-  compact: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    options: SortOptionInfo[];
+    sortBy: string;
+    viewMode: string;
+    // the views to pick from, when not the library's own
+    views?: readonly ListingViewOption[];
+    // the page picks the view itself: only a grid view's controls show
+    fixedView?: boolean;
+    // the cover size and action buttons, shown under a grid view
+    gridControls?: GridSizeControls;
+    // a phone has room for the icon only
+    compact: boolean;
+  }>(),
+  {
+    views: () => VIEW_MODES,
+    gridControls: undefined,
+  },
+);
 
 const emit = defineEmits<{
   "sort-by": [value: string];
-  "view-mode": [value: ListingViewMode];
+  "view-mode": [value: string];
 }>();
 
 const { t } = useI18n();
@@ -145,7 +155,7 @@ const sortDirectionLabel = (direction: SortDirection) =>
   t(direction === SortDirection.ASC ? "sort.ascending" : "sort.descending");
 
 const directionIcon = computed(() =>
-  current.value.direction === SortDirection.DESC ? ArrowDown : ArrowUp,
+  sortDirectionIcon(current.value.direction),
 );
 
 const currentLabel = computed(() =>
@@ -160,7 +170,7 @@ const triggerLabel = computed(() =>
 );
 
 const showGridControls = computed(
-  () => !!props.gridControls && props.viewMode === "panel",
+  () => !!props.gridControls && props.viewMode !== "list",
 );
 
 const showViewSection = computed(
@@ -179,7 +189,7 @@ const titled = computed(() => !props.compact || showViewSection.value);
 const currentView = computed(() =>
   props.fixedView
     ? undefined
-    : VIEW_MODES.find((view) => view.value === props.viewMode),
+    : props.views.find((view) => view.value === props.viewMode),
 );
 
 const triggerAriaLabel = computed(() => {

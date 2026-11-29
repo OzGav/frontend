@@ -169,6 +169,8 @@ export interface Props {
   softenBackdrop?: boolean;
   // off for a page with a fixed layout, which leaves "Edit rows" out of the menu
   editableRows?: boolean;
+  // page-specific entries put first in the menu
+  leadingMenuItems?: ContextMenuItem[];
 }
 const props = withDefaults(defineProps<Props>(), {
   item: undefined,
@@ -176,6 +178,7 @@ const props = withDefaults(defineProps<Props>(), {
   blurBackdrop: false,
   softenBackdrop: false,
   editableRows: true,
+  leadingMenuItems: () => [],
 });
 
 const emit = defineEmits<{
@@ -193,6 +196,7 @@ const menuItems = computed<ContextMenuItem[]>(() => {
   if (!builtMenu.value) return [];
   const { item, items } = builtMenu.value;
   return [
+    ...props.leadingMenuItems,
     ...items,
     ...getDeclaredContextMenuItems([item]),
     ...(props.editableRows

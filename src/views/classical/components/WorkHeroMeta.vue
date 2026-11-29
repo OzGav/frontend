@@ -1,45 +1,39 @@
 <template>
-  <!-- tells it apart from a work of the same title -->
-  <div v-if="work.version" class="min-w-0 truncate">{{ work.version }}</div>
-  <div class="flex min-w-0 items-center gap-[8px]">
-    <Music :size="16" class="flex-none" />
-    <span class="min-w-0 truncate">
-      <router-link
-        v-if="composerMapping"
-        :to="`/classical/composers/${composerMapping.item_id}`"
-        class="font-semibold text-inherit no-underline"
-        :class="CLASSICAL_SERIF_CLASS"
+  <DetailHeroFacts :icon="Music" :facts="workDetails">
+    <template v-if="composerMapping" #lead>
+      <DetailHeroLink
+        @click="router.push(`/classical/composers/${composerMapping.item_id}`)"
       >
-        {{ composerMapping.name }}
-      </router-link>
-      <template v-for="(detail, i) in workDetails" :key="i">
-        <span v-if="composerMapping || i" class="m-[0_4px] opacity-50">·</span
-        >{{ detail }}
-      </template>
-    </span>
-  </div>
-  <!-- lines up with the text after the icon on the line above -->
-  <div v-if="work.parent_work" class="min-w-0 truncate pl-[24px]">
+        <span class="font-semibold" :class="CLASSICAL_SERIF_CLASS">
+          {{ composerMapping.name }}
+        </span>
+      </DetailHeroLink>
+    </template>
+  </DetailHeroFacts>
+  <DetailHeroMetaLine v-if="work.parent_work" :icon="Layers">
     {{ $t("classical_part_of") }}
-    <router-link
-      :to="`/classical/works/${work.parent_work.item_id}`"
-      class="font-semibold text-inherit no-underline"
+    <DetailHeroLink
+      @click="router.push(`/classical/works/${work.parent_work.item_id}`)"
     >
-      {{ work.parent_work.name }}
-      <span v-if="work.parent_work.version" class="text-muted-foreground">
+      <span class="font-semibold">{{ work.parent_work.name }}</span>
+      <span v-if="work.parent_work.version" class="text-white/70">
         ({{ work.parent_work.version }})</span
       >
-    </router-link>
-  </div>
+    </DetailHeroLink>
+  </DetailHeroMetaLine>
 </template>
 
 <script setup lang="ts">
+import DetailHeroFacts from "@/components/details/DetailHeroFacts.vue";
+import DetailHeroLink from "@/components/details/DetailHeroLink.vue";
+import DetailHeroMetaLine from "@/components/details/DetailHeroMetaLine.vue";
 import { WorkType, type Artist, type Work } from "@/plugins/api/interfaces";
 import { $t } from "@/plugins/i18n";
 import { periodLabel, workTypeKey } from "@/views/classical/labels";
 import { CLASSICAL_SERIF_CLASS } from "@/views/classical/styles";
-import { Music } from "@lucide/vue";
+import { Layers, Music } from "@lucide/vue";
 import { computed } from "vue";
+import { useRouter } from "vue-router";
 
 defineOptions({ name: "WorkHeroMeta" });
 
@@ -47,6 +41,8 @@ const props = defineProps<{
   work: Work;
   composer?: Artist;
 }>();
+
+const router = useRouter();
 
 const composerMapping = computed(() => props.work.composers[0]);
 

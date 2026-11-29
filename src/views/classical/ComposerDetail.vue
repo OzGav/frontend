@@ -7,7 +7,9 @@
       editable-rows
       @edit-rows="rowsEditorOpen = true"
     >
-      <template v-if="heroMeta" #meta>{{ heroMeta }}</template>
+      <template v-if="heroFacts.length" #meta>
+        <DetailHeroFacts :icon="Feather" :facts="heroFacts" />
+      </template>
     </ClassicalHero>
     <template v-for="rowId in visibleRows" :key="rowId">
       <DetailTextRow
@@ -76,6 +78,7 @@
 </template>
 
 <script setup lang="ts">
+import DetailHeroFacts from "@/components/details/DetailHeroFacts.vue";
 import DetailTextRow from "@/components/details/DetailTextRow.vue";
 import RowsEditor from "@/components/details/RowsEditor.vue";
 import { useHistoryScrollRestore } from "@/composables/useHistoryScrollRestore";
@@ -99,6 +102,7 @@ import {
 } from "@/views/classical/labels";
 import { playWork } from "@/views/classical/playback";
 import { navigateOnRowClick } from "@/views/classical/rowClick";
+import { Feather } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 
@@ -118,16 +122,14 @@ const { artist, works, loading } = useClassicalArtistPage(
 );
 
 // e.g. Romantic · 1810 – 1849 · Poland
-const heroMeta = computed(() =>
+const heroFacts = computed(() =>
   [
     artist.value?.period ? periodLabel(artist.value.period) : "",
     lifeYearsLabel(artist.value?.metadata.life_span),
     artist.value?.metadata.country
       ? countryLabel(artist.value.metadata.country)
       : "",
-  ]
-    .filter(Boolean)
-    .join(" · "),
+  ].filter(Boolean),
 );
 
 const { rowsEditorOpen, availableRows, visibleRows } = useClassicalArtistRows(

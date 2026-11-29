@@ -11,22 +11,17 @@
       <DetailHeroFavorite v-if="favoriteItem" :item="favoriteItem" />
     </template>
 
-    <template v-if="item" #main>
-      <DetailHeroTitle :item="item" />
+    <template v-if="item" #title>
+      <DetailHeroTitle :item="item" :logo="logo" />
+    </template>
 
-      <div
-        v-if="$slots.meta"
-        class="flex min-w-0 flex-col gap-[4px] self-stretch text-[rgba(255,255,255,0.85)] [text-shadow:0_1px_6px_rgba(0,0,0,0.5)]"
-        :class="isPhone ? 'text-[14px]' : 'text-[15px]'"
-      >
-        <slot name="meta"></slot>
-      </div>
+    <template v-if="item && $slots.meta" #meta>
+      <slot name="meta"></slot>
     </template>
 
     <template v-if="item" #aside>
       <slot name="aside"></slot>
-      <!-- on phones they would take a line of their own -->
-      <DetailHeroProviders v-if="!isPhone" :item="item" />
+      <DetailHeroProviders :item="item" />
     </template>
   </DetailHero>
 </template>
@@ -39,8 +34,13 @@ import DetailHeroTitle from "@/components/details/DetailHeroTitle.vue";
 import { canHoldFavorite } from "@/helpers/favorites";
 import type { ContextMenuItem } from "@/helpers/context_menu_item";
 import { heroBackdrop } from "@/helpers/hero_backdrop";
-import { MediaType, type Artist, type Work } from "@/plugins/api/interfaces";
-import { isPhoneSizedScreen } from "@/plugins/breakpoint";
+import { getImageThumbForItem } from "@/helpers/utils";
+import {
+  ImageType,
+  MediaType,
+  type Artist,
+  type Work,
+} from "@/plugins/api/interfaces";
 import ClassicalSectionLinks from "@/views/classical/components/ClassicalSectionLinks.vue";
 import { artistShowInfoEntry } from "@/views/classical/menu";
 import type { ClassicalTab } from "@/views/classical/tabs";
@@ -75,13 +75,19 @@ const leadingMenuItems = computed<ContextMenuItem[]>(() =>
   artist.value ? [artistShowInfoEntry(artist.value, router)] : [],
 );
 
-const isPhone = computed(() => isPhoneSizedScreen());
-
 const favoriteItem = computed(() =>
   props.showFavorite && props.item && canHoldFavorite(props.item)
     ? props.item
     : undefined,
 );
 
-const backdrop = computed(() => heroBackdrop(props.item));
+// with no cover beside the name, the picture stays sharp even when it is the
+// square thumb
+const backdrop = computed(() =>
+  props.item ? heroBackdrop(props.item).url : undefined,
+);
+
+const logo = computed(() =>
+  props.item ? getImageThumbForItem(props.item, ImageType.LOGO) : undefined,
+);
 </script>

@@ -1,20 +1,25 @@
 <template>
   <nav
     v-if="links.length"
-    class="inline-flex h-[22px] items-center gap-[5px] whitespace-nowrap rounded-full bg-[rgba(0,0,0,0.45)] px-2 text-[12px] font-medium"
+    class="inline-flex min-h-[22px] max-w-full flex-wrap items-center justify-end gap-x-[5px] gap-y-0 rounded-[11px] bg-black/45 px-2 py-0.5 text-[12px] font-medium @max-3xl/detail-hero:justify-start"
     :aria-label="$t('classical_work_links')"
   >
-    <!-- the look of the providers pill beneath it -->
-    <template v-for="(link, index) in links" :key="link.type">
+    <!-- the look of the providers pill beneath it, which wraps between its
+         entries when the column is narrow -->
+    <span
+      v-for="(link, index) in links"
+      :key="link.type"
+      class="inline-flex items-center gap-[5px] whitespace-nowrap"
+    >
       <span v-if="index > 0" class="opacity-40">·</span>
       <a
         :href="link.url"
         target="_blank"
         rel="noopener"
-        class="whitespace-nowrap text-inherit no-underline hover:underline focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--v-theme-primary))]"
+        class="text-inherit no-underline hover:underline focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >{{ $t(link.label) }}</a
       >
-    </template>
+    </span>
   </nav>
 </template>
 

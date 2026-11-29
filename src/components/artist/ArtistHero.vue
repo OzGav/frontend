@@ -1,6 +1,11 @@
 <template>
   <!-- an artist has no cover beside its name: its picture fills the hero -->
-  <DetailHero :item="item" :backdrop="backdrop" @edit-rows="emit('edit-rows')">
+  <DetailHero
+    :item="item"
+    :backdrop="backdrop"
+    :leading-menu-items="classicalLinks"
+    @edit-rows="emit('edit-rows')"
+  >
     <template #toolbar-append>
       <DetailHeroFavorite v-if="item" :item="item" />
     </template>
@@ -44,6 +49,7 @@ import DetailHeroPlayButton from "@/components/details/DetailHeroPlayButton.vue"
 import DetailHeroProviders from "@/components/details/DetailHeroProviders.vue";
 import DetailHeroSourceBadge from "@/components/details/DetailHeroSourceBadge.vue";
 import DetailHeroTitle from "@/components/details/DetailHeroTitle.vue";
+import { useClassicalArtistLinks } from "@/composables/useClassicalArtistLinks";
 import { heroBackdrop } from "@/helpers/hero_backdrop";
 import { gotoRadio, radioRelevant, radioSupported } from "@/helpers/radio";
 import { getImageThumbForItem } from "@/helpers/utils";
@@ -62,6 +68,8 @@ const props = defineProps<Props>();
 const emit = defineEmits<{
   (e: "edit-rows"): void;
 }>();
+
+const classicalLinks = useClassicalArtistLinks(() => props.item);
 
 // with no cover beside the name, the picture stays sharp even when it is the
 // square thumb

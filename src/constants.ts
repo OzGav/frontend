@@ -5,6 +5,10 @@ export const SYNCGROUP_PREFIX = "syncgroup_";
 export const ACTIVE_DOT_CLASS =
   "bg-primary absolute -top-0.5 -right-0.5 size-1.5 rounded-full";
 
+// The padding around the list or grid of a listing page, shared by the library
+// listings and the Classical tabs so their rows line up the same way.
+export const LISTING_CONTENT_CLASS = "p-2.5";
+
 // Frontend setting keys that are persisted per-device in localStorage.
 // Every other setting is stored server-side as a per-user preference.
 export const DEVICE_SETTING_KEYS = new Set([

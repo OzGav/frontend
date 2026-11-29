@@ -14,6 +14,20 @@
     </span>
   </button>
   <button
+    v-else-if="reserved && !isTouch"
+    type="button"
+    class="flex size-8 shrink-0 items-center justify-center self-center rounded-full opacity-0 outline-none transition-opacity group-hover:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed [&:disabled>span]:opacity-50"
+    :aria-label="label"
+    :disabled="disabled"
+    @click.stop="(evt: MouseEvent) => emit('click', evt)"
+  >
+    <span
+      class="flex size-8 items-center justify-center rounded-full bg-primary text-white"
+    >
+      <Play :size="16" fill="currentColor" :stroke-width="0" />
+    </span>
+  </button>
+  <button
     v-else-if="showTouchButton"
     type="button"
     class="flex size-7 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
@@ -45,11 +59,15 @@ export interface Props {
   overlay?: boolean;
   // the row's item: the touch button is left out when tapping the row plays it
   item?: MediaItemTypeOrItemMapping;
+  // for a row without artwork: a slot of its own at the start of the row,
+  // shown on hover, where the row needs `group`
+  reserved?: boolean;
 }
 const props = withDefaults(defineProps<Props>(), {
   disabled: false,
   overlay: false,
   item: undefined,
+  reserved: false,
 });
 
 const emit = defineEmits<{
@@ -63,6 +81,7 @@ const isTouch = useMediaQuery("(hover: none)");
 const showTouchButton = computed(
   () =>
     !props.overlay &&
+    !props.reserved &&
     isTouch.value &&
     !(props.item && clickPlaysItem(props.item)),
 );

@@ -27,7 +27,8 @@ export function useListingView(path: string) {
   const viewMode = computed<ListingViewMode>(() =>
     preferences.value.viewMode === "panel" ? "panel" : "list",
   );
-  const selectViewMode = (mode: ListingViewMode) =>
+  // the view menu hands over any view; one this page lacks reads as the list
+  const selectViewMode = (mode: string) =>
     setItemsListingPreference(path, path, "viewMode", mode);
 
   // the size the slider is dragged to, until it is saved

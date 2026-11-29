@@ -250,14 +250,19 @@ const recordingGroups = computed<RecordingGroup[]>(() =>
     : [],
 );
 
-// Skip the composer's logo so the hero shows the work title. Reactive, so the
-// banner heart shows a like at once.
+// The composer's wide art fills the header: the logo goes so the work title
+// shows, and the square photo goes so a phone does not put it above the work.
+// Reactive, so the banner heart shows a like at once.
+const WIDE_IMAGE_TYPES = [ImageType.FANART, ImageType.LANDSCAPE];
 const heroItem = computed<Work | undefined>(() => {
   const w = work.value;
   if (!w) return undefined;
-  const images = (composer.value?.metadata.images ?? []).filter(
-    (img) => img.type !== ImageType.LOGO,
-  );
+  const all = composer.value?.metadata.images ?? [];
+  const wide = all.filter((img) => WIDE_IMAGE_TYPES.includes(img.type));
+  // without wide art the photo is all there is to show
+  const images = wide.length
+    ? wide
+    : all.filter((img) => img.type !== ImageType.LOGO);
   return reactive({ ...w, metadata: { ...w.metadata, images } });
 });
 

@@ -12,7 +12,15 @@
     </template>
 
     <template v-if="item" #title>
-      <DetailHeroTitle :item="item" :logo="logo" />
+      <DetailHeroTitle :item="titleItem ?? item" :logo="logo" />
+      <!-- tells a work apart from another of the same title, so it sits
+           right under the title -->
+      <div
+        v-if="version"
+        class="-mt-0.5 truncate pb-1.5 text-[15px] text-white/70 [text-shadow:0_1px_6px_rgba(0,0,0,0.5)] @max-3xl/detail-hero:mt-0 @max-3xl/detail-hero:text-[13px]"
+      >
+        ({{ version }})
+      </div>
     </template>
 
     <template v-if="item && $slots.meta" #meta>
@@ -85,6 +93,17 @@ const favoriteItem = computed(() =>
 // square thumb
 const backdrop = computed(() =>
   props.item ? heroBackdrop(props.item).url : undefined,
+);
+
+const version = computed(() =>
+  props.item && "version" in props.item ? props.item.version : undefined,
+);
+
+// a work's version has a line of its own under the title
+const titleItem = computed(() =>
+  props.item && "version" in props.item
+    ? { ...props.item, version: "" }
+    : props.item,
 );
 
 const logo = computed(() =>

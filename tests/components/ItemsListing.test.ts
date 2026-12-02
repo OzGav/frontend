@@ -4,17 +4,30 @@ import LibrarySortControls from "@/components/LibrarySortControls.vue";
 import ListingSortMenu from "@/components/listing-toolbar/ListingSortMenu.vue";
 import ListingToolbarControls from "@/components/listing-toolbar/ListingToolbarControls.vue";
 import type {
+  ListingChoiceFilter,
   ListingFilter,
   ListingMultiFilter,
   ListingToggleFilter,
 } from "@/helpers/listing_filters";
+import { useCommandCenter } from "@/composables/useCommandCenter";
 import { useEscapeBack } from "@/composables/useEscapeBack";
-import { defineComponent, h, nextTick, ref, type SetupContext } from "vue";
+import { SEARCH_DELAY_MS } from "@/composables/useListingSearch";
+import {
+  defineComponent,
+  h,
+  nextTick,
+  reactive,
+  ref,
+  type SetupContext,
+} from "vue";
 import { api, type MusicAssistantApi } from "@/plugins/api";
 import {
+  ArtistType,
   EventType,
   ListingType,
   MediaType,
+  ProviderFeature,
+  ProviderType,
   SortDirection,
   SortField,
   type Album,
@@ -117,6 +130,8 @@ vi.mock("@/composables/userPreferences", async () => {
               `itemsListing.${path}.${itemtype}`
             ] ?? {},
         ),
+      getPreference: (key: string, defaultValue?: unknown) =>
+        computed(() => store.currentUser?.preferences?.[key] ?? defaultValue),
       setItemsListingPreference: mockSetItemsListingPreference,
       setItemsListingPreferences: mockSetItemsListingPreferences,
     }),
@@ -264,7 +279,32 @@ function mountListingRaw(
   });
 }
 
+/** Types in the search field, letter by letter, without waiting afterwards. */
+async function typeSearch(
+  listing: ReturnType<typeof mountListingRaw>,
+  text: string,
+) {
+  for (let length = 1; length <= text.length; length++) {
+    await listing.get(".search-field input").setValue(text.slice(0, length));
+    await flushPromises();
+  }
+}
+
+/** Holds back the searches for what is typed until `waitForSearch`. */
+function holdSearches() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+}
+
+/** Waits until the listing searches for what was typed. */
+async function waitForSearch() {
+  vi.advanceTimersByTime(SEARCH_DELAY_MS);
+  await flushPromises();
+}
+
 enableAutoUnmount(afterEach);
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("ItemsListing unmount cleanup", () => {
   beforeEach(() => {
@@ -284,8 +324,9 @@ describe("ItemsListing unmount cleanup", () => {
     await flushPromises();
 
     expect(clearSelectionHandlers()).toBe(1);
-    // the media item events and the user's own favorite changes
-    expect(events.listeners).toHaveLength(2);
+    // the media item events, the user's own favorite changes and the played
+    // state of the listed collections
+    expect(events.listeners).toHaveLength(3);
 
     listing.unmount();
 
@@ -702,6 +743,127 @@ describe("ItemsListing per-page search", () => {
     expect(
       (listing.get(".search-field input").element as HTMLInputElement).value,
     ).toBe("");
+  });
+
+  it.each([
+    { layout: "desktop", mobileLayout: false },
+    { layout: "phone", mobileLayout: true },
+  ])(
+    "loads once for a word that is typed on a $layout, with the word in full",
+    async ({ mobileLayout }) => {
+      holdSearches();
+      store.mobileLayout = mobileLayout;
+      const loadPagedData = vi.fn().mockResolvedValue([]);
+      const listing = mountListingRaw({
+        showSearchButton: true,
+        restoreState: true,
+        loadPagedData,
+      });
+      await flushPromises();
+      await toggleSearch(listing);
+      loadPagedData.mockClear();
+      mockSetItemsListingPreference.mockClear();
+
+      await typeSearch(listing, "hello");
+      expect(loadPagedData).not.toHaveBeenCalled();
+      await waitForSearch();
+
+      expect(loadPagedData).toHaveBeenCalledOnce();
+      expect(loadPagedData).toHaveBeenCalledWith(
+        expect.objectContaining({ search: "hello" }),
+      );
+      expect(mockSetItemsListingPreference).toHaveBeenCalledOnce();
+      expect(mockSetItemsListingPreference).toHaveBeenCalledWith(
+        "librarytracks",
+        "tracks",
+        "search",
+        "hello",
+      );
+    },
+  );
+
+  it.each(["emptied", "closed"])(
+    "loads the whole listing right away once the field is %s",
+    async (how) => {
+      holdSearches();
+      const loadPagedData = vi.fn().mockResolvedValue([]);
+      const listing = mountListingRaw({
+        showSearchButton: true,
+        loadPagedData,
+      });
+      await flushPromises();
+      await toggleSearch(listing);
+      await typeSearch(listing, "hello");
+      await waitForSearch();
+      loadPagedData.mockClear();
+
+      if (how === "closed") await toggleSearch(listing);
+      else await listing.get(".search-field input").setValue("");
+      await flushPromises();
+
+      expect(loadPagedData).toHaveBeenCalledOnce();
+      expect(loadPagedData).toHaveBeenCalledWith(
+        expect.objectContaining({ search: "" }),
+      );
+    },
+  );
+
+  it("takes the term that is still being typed along to the global search", async () => {
+    holdSearches();
+    const listing = mountListingRaw(
+      { showSearchButton: true },
+      { Empty: false, EmptyContent: false },
+    );
+    await flushPromises();
+    await toggleSearch(listing);
+    await typeSearch(listing, "hello");
+    await waitForSearch();
+
+    await listing.get(".search-field input").setValue("hello world");
+    const globalSearch = listing
+      .findAll("button")
+      .find((button) => button.text() === "try_global_search");
+    await globalSearch!.trigger("click");
+
+    const { initialQuery, close } = useCommandCenter();
+    expect(initialQuery.value).toBe("hello world");
+    close();
+  });
+
+  it("does not search for a term in the listing it moved on to", async () => {
+    holdSearches();
+    const loadPagedData = vi.fn().mockResolvedValue([]);
+    const listing = mountListingRaw({
+      path: "playlist.1",
+      showSearchButton: true,
+      loadPagedData,
+    });
+    await flushPromises();
+    await toggleSearch(listing);
+    await typeSearch(listing, "hello");
+
+    await listing.setProps({ path: "playlist.2" });
+    await waitForSearch();
+
+    expect(loadPagedData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ search: "hello" }),
+    );
+  });
+
+  it("comes back to the rows it was left on, before the typed search ran", async () => {
+    holdSearches();
+    const listing = mountListingRaw({
+      showSearchButton: true,
+      restoreState: true,
+    });
+    await flushPromises();
+    await toggleSearch(listing);
+    await typeSearch(listing, "hello");
+
+    listing.unmount();
+    await waitForSearch();
+
+    expect(store.prevState?.params.search).toBe("");
   });
 });
 
@@ -1488,6 +1650,46 @@ describe("ItemsListing source selector", () => {
     );
   });
 
+  it("leaves audiobook providers out of the artist filter", async () => {
+    const provider = (instanceId: string, artistTypes: ArtistType[]) =>
+      ({
+        instance_id: instanceId,
+        name: instanceId,
+        domain: instanceId,
+        type: ProviderType.MUSIC,
+        supported_features: [ProviderFeature.LIBRARY_ARTISTS],
+        supported_artist_types: artistTypes,
+        available: true,
+      }) as ProviderInstance;
+    for (const key of Object.keys(api.providers)) delete api.providers[key];
+    api.providers.spotify = provider("spotify", [ArtistType.SINGER]);
+    api.providers.deezer = provider("deezer", [
+      ArtistType.SINGER,
+      ArtistType.AUTHOR,
+    ]);
+    api.providers.audiobookshelf = provider("audiobookshelf", [
+      ArtistType.AUTHOR,
+      ArtistType.NARRATOR,
+    ]);
+    const listing = mountListingRaw({
+      itemtype: "artists",
+      path: "libraryartists",
+      showProviderFilter: true,
+    });
+    await flushPromises();
+
+    const filter = (
+      listing.findComponent({ name: "Toolbar" }).props("menuItems") as {
+        label?: string;
+        subItems?: { label?: string }[];
+      }[]
+    ).find((item) => item.label === "tooltip.filter_provider");
+    expect(filter?.subItems?.map((option) => option.label)).toEqual([
+      "deezer",
+      "spotify",
+    ]);
+  });
+
   it("starts on the source the page asked for", async () => {
     const { listing, loadItems } = mountSourceListing({
       defaultProvider: "spotify--1",
@@ -1698,6 +1900,167 @@ describe("ItemsListing source selector", () => {
     await flushPromises();
 
     expect(mockSetItemsListingPreference).not.toHaveBeenCalled();
+  });
+
+  it("moves the source into the Filters panel with the title bar controls", async () => {
+    const { listing, loadItems } = mountSourceListing({
+      providerFilterOptions: ["spotify--1", "tidal--1"],
+      libraryToolbar: true,
+    });
+    await flushPromises();
+    loadItems.mockClear();
+    const controls = () => listing.findComponent(ListingToolbarControls);
+    const sourceFilter = () =>
+      (controls().props("filters") as ListingFilter[]).find(
+        (filter) => filter.id === "required_source",
+      ) as ListingChoiceFilter | undefined;
+
+    expect(sourceOptions(listing)).toBeUndefined();
+    expect(sourceFilter()?.options.map((option) => option.label)).toEqual([
+      "source_library",
+      "Spotify",
+      "Tidal",
+    ]);
+    expect(sourceFilter()?.selected).toBe("library");
+
+    sourceFilter()?.select("tidal--1");
+    await flushPromises();
+
+    expect(loadItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: ["tidal--1"] }),
+    );
+    expect(sourceFilter()?.selected).toBe("tidal--1");
+    // a required pick is no filter: it is not counted, and Clear all keeps it
+    expect(controls().props("activeFilterCount")).toBe(0);
+    controls().vm.$emit("clear-filters");
+    await flushPromises();
+    expect(sourceFilter()?.selected).toBe("tidal--1");
+  });
+});
+
+describe("ItemsListing carried album types", () => {
+  beforeEach(() => {
+    eventbus.all.clear();
+    events.listeners.length = 0;
+    mockGetLibraryGenres.mockReset();
+    mockGetLibraryGenres.mockResolvedValue([]);
+    mockSubscribeMulti.mockReset();
+    mockSubscribeMulti.mockImplementation(events.subscribeMulti);
+    mockSubscribe.mockReset();
+    mockSubscribe.mockImplementation(events.subscribe);
+    store.prevState = undefined;
+    store.currentUser = undefined;
+    mockSetItemsListingPreference.mockClear();
+  });
+
+  /** Mounts a listing whose album type filter offers albums, EPs and live. */
+  function mountAlbumTypeListing(
+    props: Partial<InstanceType<typeof ItemsListing>["$props"]> = {},
+  ) {
+    const loadItems = vi.fn().mockResolvedValue([]);
+    const listing = mountListingRaw({
+      itemtype: "artistalbums",
+      path: "artistalbums",
+      loadPagedData: loadItems,
+      showAlbumTypeFilter: true,
+      albumTypeFilterOptions: ["album", "ep", "live"],
+      ...props,
+    });
+    return { listing, loadItems };
+  }
+
+  function albumTypeOptions(listing: ReturnType<typeof mountListingRaw>) {
+    const items = listing
+      .findComponent({ name: "Toolbar" })
+      .props("menuItems") as {
+      label?: string;
+      subItems?: { label?: string; selected?: boolean; action?: () => void }[];
+    }[];
+    return items.find((item) => item.label === "tooltip.album_type")?.subItems;
+  }
+
+  function selectedAlbumTypes(listing: ReturnType<typeof mountListingRaw>) {
+    return albumTypeOptions(listing)
+      ?.filter((option) => option.selected)
+      .map((option) => option.label);
+  }
+
+  // a "view all" link can name the types its shelf was showing, and the
+  // listing opens on them even when the user saved other types here before
+  it("opens on album types carried in by a link, over the saved filter", async () => {
+    signInWithSavedSettings({ albumType: ["ep"] });
+    const { listing, loadItems } = mountAlbumTypeListing({
+      albumTypeOverride: ["album", "live"],
+    });
+    await flushPromises();
+
+    expect(selectedAlbumTypes(listing)).toEqual([
+      "album_type.album",
+      "album_type.live",
+    ]);
+    // a single load, straight with the carried types
+    expect(loadItems).toHaveBeenCalledTimes(1);
+    expect(loadItems).toHaveBeenCalledWith(
+      expect.objectContaining({ albumType: ["album", "live"] }),
+    );
+    // the saved filter is the user's own and stays as it was
+    expect(mockSetItemsListingPreference).not.toHaveBeenCalled();
+  });
+
+  it("stays on the carried album types when another setting is saved", async () => {
+    signInWithSavedSettings({ albumType: ["ep"] });
+    const { listing, loadItems } = mountAlbumTypeListing({
+      albumTypeOverride: ["album"],
+    });
+    await flushPromises();
+    loadItems.mockClear();
+
+    // every save hands the listing its saved settings again, saved album
+    // types included
+    signInWithSavedSettings({ albumType: ["ep"], viewMode: "list" });
+    await flushPromises();
+
+    expect(selectedAlbumTypes(listing)).toEqual(["album_type.album"]);
+    expect(loadItems).not.toHaveBeenCalled();
+  });
+
+  it("hands over to the album types the user picks", async () => {
+    signInWithSavedSettings({ albumType: ["ep"] });
+    const { listing, loadItems } = mountAlbumTypeListing({
+      albumTypeOverride: ["album"],
+    });
+    await flushPromises();
+
+    albumTypeOptions(listing)
+      ?.find((option) => option.label === "album_type.live")
+      ?.action?.();
+    await flushPromises();
+
+    expect(mockSetItemsListingPreference).toHaveBeenCalledWith(
+      "artistalbums",
+      "artistalbums",
+      "albumType",
+      ["album", "live"],
+    );
+    expect(loadItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({ albumType: ["album", "live"] }),
+    );
+
+    // from here on the saved pick is what comes back, not the link's types
+    signInWithSavedSettings({ albumType: ["live"] });
+    await flushPromises();
+
+    expect(selectedAlbumTypes(listing)).toEqual(["album_type.live"]);
+  });
+
+  it("keeps the saved filter when no carried album type is offered", async () => {
+    signInWithSavedSettings({ albumType: ["ep"] });
+    const { listing } = mountAlbumTypeListing({
+      albumTypeOverride: ["soundtrack"],
+    });
+    await flushPromises();
+
+    expect(selectedAlbumTypes(listing)).toEqual(["album_type.ep"]);
   });
 });
 
@@ -2058,6 +2421,49 @@ describe("ItemsListing restore state", () => {
     ]);
   });
 
+  // a "view all" link that names album types outranks what the last visit to
+  // this listing left behind
+  it("loads the carried album types instead of restoring other types' albums", async () => {
+    const parent = artist({ item_id: "1" });
+    await cacheArtistAlbums(parent, [album({ item_id: "a1" })], {
+      showAlbumTypeFilter: true,
+    });
+
+    const fromLink = album({ item_id: "a2" });
+    const loadItems = vi.fn<LoadItemsFn>().mockResolvedValue([fromLink]);
+    const listing = mountArtistAlbums(parent, loadItems, {
+      showAlbumTypeFilter: true,
+      albumTypeOverride: ["live"],
+    });
+    await flushPromises();
+
+    expect(loadItems).toHaveBeenCalledWith(
+      expect.objectContaining({ albumType: ["live"] }),
+    );
+    expect(shownItems(listing).map((item) => item.uri)).toEqual([fromLink.uri]);
+  });
+
+  it("starts over on the saved filter when a visit on carried album types is reached anew", async () => {
+    signInWithSavedSettings({ albumType: ["ep"] });
+    const parent = artist({ item_id: "1" });
+    await cacheArtistAlbums(parent, [album({ item_id: "a1" })], {
+      showAlbumTypeFilter: true,
+      albumTypeOverride: ["live"],
+    });
+
+    const saved = album({ item_id: "a2" });
+    const loadItems = vi.fn<LoadItemsFn>().mockResolvedValue([saved]);
+    const listing = mountArtistAlbums(parent, loadItems, {
+      showAlbumTypeFilter: true,
+    });
+    await flushPromises();
+
+    expect(loadItems).toHaveBeenCalledWith(
+      expect.objectContaining({ albumType: ["ep"] }),
+    );
+    expect(shownItems(listing).map((item) => item.uri)).toEqual([saved.uri]);
+  });
+
   it("restores the cached albums when they came from the carried source", async () => {
     const parent = artist({ item_id: "1" });
     const cached = album({ item_id: "a1" });
@@ -2190,7 +2596,7 @@ describe("ItemsListing server sort options", () => {
     store.mobileLayout = false;
   });
 
-  it("loads server options, migrates saved sorts, and toggles a quick sort direction", async () => {
+  it("shows server random options, migrates saved sorts, and toggles quick sorts", async () => {
     store.currentUser = user({
       preferences: {
         "itemsListing.librarytracks.tracks": { sortBy: "name_desc" },
@@ -2214,21 +2620,15 @@ describe("ItemsListing server sort options", () => {
     const visibleFields = (
       sortControls.props("options") as SortOptionInfo[]
     ).map((option) => option.field);
-    expect(visibleFields).not.toContain(SortField.RANDOM);
-    expect(visibleFields).not.toContain(SortField.RANDOM_PLAY_COUNT);
+    expect(visibleFields).toContain(SortField.RANDOM);
+    expect(visibleFields).toContain(SortField.RANDOM_PLAY_COUNT);
 
     const sortMenu = listing.findComponent(LibrarySortControls);
     await sortMenu.find("button").trigger("click");
     await flushPromises();
     expect(
       document.body.querySelectorAll('[role="menuitemradio"]'),
-    ).toHaveLength(
-      sortOptions.filter(
-        (option) =>
-          option.field !== SortField.RANDOM &&
-          option.field !== SortField.RANDOM_PLAY_COUNT,
-      ).length + 2,
-    );
+    ).toHaveLength(sortOptions.length + 2);
     expect(
       document.body.querySelectorAll(
         '[role="menuitemradio"][aria-checked="true"]',
@@ -2662,44 +3062,59 @@ describe("ItemsListing server sort options", () => {
     },
   );
 
-  it("shows multi-disc headers for paged album tracks in track order", async () => {
-    mockGetSortOptions.mockResolvedValueOnce([
-      {
-        field: SortField.TRACK_NUMBER,
-        supports_direction: true,
-        default_direction: SortDirection.ASC,
-        label_key: "track_number",
-      },
-    ]);
-    store.currentUser = user({
-      preferences: {
-        "itemsListing.albumtracks.albumtracks": { sortBy: "track_number" },
-      },
-    });
-    const listing = mountListingRaw(
-      {
-        itemtype: "albumtracks",
-        path: "albumtracks",
-        sortListing: ListingType.ALBUM_TRACKS,
-        loadPagedData: vi
-          .fn()
-          .mockResolvedValue([
-            track({ item_id: "disc-1", disc_number: 1, track_number: 1 }),
+  it.each([undefined, null, "", "   ", "Act I", "<b>Act I</b>"])(
+    "shows multi-disc headers with optional subtitle %s",
+    async (subtitle) => {
+      mockGetSortOptions.mockResolvedValueOnce([
+        {
+          field: SortField.TRACK_NUMBER,
+          supports_direction: true,
+          default_direction: SortDirection.ASC,
+          label_key: "track_number",
+        },
+      ]);
+      store.currentUser = user({
+        preferences: {
+          "itemsListing.albumtracks.albumtracks": { sortBy: "track_number" },
+        },
+      });
+      const listing = mountListingRaw(
+        {
+          itemtype: "albumtracks",
+          path: "albumtracks",
+          sortListing: ListingType.ALBUM_TRACKS,
+          loadPagedData: vi.fn().mockResolvedValue([
+            track({
+              item_id: "disc-1",
+              disc_number: 1,
+              track_number: 1,
+              disc_subtitle: subtitle,
+            }),
             track({ item_id: "disc-2", disc_number: 2, track_number: 1 }),
           ]),
-      },
-      {
-        VVirtualScroll: {
-          props: ["items"],
-          template:
-            '<div><slot v-for="(item, index) in items" :key="index" :item="item" :index="index" /></div>',
         },
-      },
-    );
-    await flushPromises();
+        {
+          VVirtualScroll: {
+            props: ["items"],
+            template:
+              '<div><slot v-for="(item, index) in items" :key="index" :item="item" :index="index" /></div>',
+          },
+        },
+      );
+      await flushPromises();
 
-    expect(listing.findAll(".disc-header")).toHaveLength(2);
-  });
+      expect(listing.findAll(".disc-header")).toHaveLength(2);
+      expect(listing.findAll(".disc-header")[0].text()).toBe(
+        subtitle?.trim() ? "disc_with_subtitle" : "disc",
+      );
+      expect(listing.findAll(".disc-header")[1].text()).toBe("disc");
+      expect(listing.find(".disc-header b").exists()).toBe(false);
+      // a long subtitle stays on one line, with the full text in the tooltip
+      const label = listing.find(".disc-header span");
+      expect(label.classes()).toContain("truncate");
+      expect(label.attributes("title")).toBe(label.text());
+    },
+  );
 
   it("reloads with the normalized sort when options change during a request", async () => {
     store.currentUser = user({
@@ -2755,6 +3170,36 @@ describe("ItemsListing server sort options", () => {
         sortDirection: SortDirection.ASC,
       }),
     );
+  });
+});
+
+describe("ItemsListing provider icon", () => {
+  const plainProviders = api.providers;
+
+  beforeEach(() => {
+    mockGetLibraryGenres.mockResolvedValue([]);
+    api.providers = reactive({});
+  });
+
+  afterEach(() => {
+    api.providers = plainProviders;
+  });
+
+  it("shows the provider icon once the providers load", async () => {
+    const listing = mountListingRaw();
+    await flushPromises();
+    const showProviderIcon = () =>
+      (listing.vm as unknown as { showProviderIcon: boolean }).showProviderIcon;
+    expect(showProviderIcon()).toBe(false);
+
+    api.providers["spotify--1"] = {
+      instance_id: "spotify--1",
+    } as ProviderInstance;
+    api.providers["tidal--1"] = {
+      instance_id: "tidal--1",
+    } as ProviderInstance;
+
+    expect(showProviderIcon()).toBe(true);
   });
 });
 
@@ -3119,6 +3564,19 @@ describe("ItemsListing library toolbar", () => {
     expect(menuLabels(listing)).not.toContain("grid_size");
   });
 
+  it.each(["panel", "list"] as const)(
+    "keeps the view out of the sort menu when the page sets it to %s",
+    async (forcedViewMode) => {
+      const listing = await mountLibraryPage({ forcedViewMode });
+      const sortMenu = listing.findComponent(ListingSortMenu);
+
+      expect(sortMenu.props("viewMode")).toBe(forcedViewMode);
+      expect(sortMenu.props("fixedView")).toBe(true);
+      expect(sortMenu.props("gridControls")).toBeDefined();
+      expect(menuLabels(listing)).not.toContain("tooltip.view_mode");
+    },
+  );
+
   it("opens the search field from its icon and closes it from inside", async () => {
     const listing = await mountLibraryPage();
     const searchIcon = () => listing.find('button[aria-label="search"]');
@@ -3256,6 +3714,58 @@ describe("ItemsListing library toolbar", () => {
     const listing = await mountLibraryPage({ allowCollapse: true });
 
     expect(listing.find('button[aria-label="search"]').exists()).toBe(false);
+  });
+
+  it("shows only the expand button while collapsed, with the menu's place kept", async () => {
+    signInWithSavedFilters({ expand: false });
+    const listing = await mountLibraryPage({ allowCollapse: true });
+
+    expect(listing.findComponent(ListingToolbarControls).exists()).toBe(false);
+    expect(menuLabels(listing)).toEqual([]);
+    expect(
+      listing
+        .find('button[aria-label="tooltip.collapse_expand"]')
+        .element.nextElementSibling?.getAttribute("aria-hidden"),
+    ).toBe("true");
+  });
+
+  describe("keyboard focus on the expand button", () => {
+    // a title bar that draws its direct items as buttons after the append
+    // slot, keyed by label like the real one
+    const toolbarWithButtons = {
+      Toolbar: {
+        name: "Toolbar",
+        props: ["menuItems"],
+        template: `<div><slot name="append" /><button
+          v-for="item of menuItems" :key="item.label"
+          :aria-label="item.label" @click="item.action()" /></div>`,
+      },
+    };
+    const expandButton = (listing: ReturnType<typeof mountListingRaw>) =>
+      listing.find('button[aria-label="tooltip.collapse_expand"]');
+
+    it.each([
+      ["collapsed", false],
+      ["open", true],
+    ])(
+      "moves to the replacing button when a %s list is toggled",
+      async (_, expand) => {
+        signInWithSavedFilters({ expand });
+        const listing = await mountLibraryPage(
+          { allowCollapse: true },
+          toolbarWithButtons,
+        );
+        const pressed = expandButton(listing);
+        (pressed.element as HTMLElement).focus();
+
+        await pressed.trigger("click");
+        await flushPromises();
+
+        const replacement = expandButton(listing).element;
+        expect(replacement).not.toBe(pressed.element);
+        expect(document.activeElement).toBe(replacement);
+      },
+    );
   });
 
   it("keeps an edit that is still being saved when an earlier save lands", async () => {
@@ -3422,6 +3932,7 @@ describe("ItemsListing library toolbar", () => {
   });
 
   it("reloads once when a failed save brings back another search", async () => {
+    holdSearches();
     signInWithSavedFilters({ search: "adele" });
     const loadPagedData = vi.fn().mockResolvedValue([]);
     const listing = await mountLibraryPage({
@@ -3433,7 +3944,7 @@ describe("ItemsListing library toolbar", () => {
       () => new Promise<void>((resolve) => (finishSave = resolve)),
     );
     await listing.find("input").setValue("beatles");
-    await flushPromises();
+    await waitForSearch();
     // the server would not take it, so the saved search is put back
     store.currentUser = user({
       preferences: {
@@ -3452,6 +3963,7 @@ describe("ItemsListing library toolbar", () => {
   });
 
   it("clears a search that failed to save when none was saved before", async () => {
+    holdSearches();
     const loadPagedData = vi.fn().mockResolvedValue([]);
     const listing = await mountLibraryPage({
       loadPagedData,
@@ -3463,7 +3975,7 @@ describe("ItemsListing library toolbar", () => {
     );
     await listing.find('button[aria-label="search"]').trigger("click");
     await listing.find("input").setValue("beatles");
-    await flushPromises();
+    await waitForSearch();
     // the server would not take it, so the account holds no search again
     store.currentUser = user({
       preferences: { "itemsListing.libraryartists.artists": {} },
@@ -3659,6 +4171,7 @@ describe("ItemsListing library toolbar", () => {
   });
 
   it("counts the items only while the page's total covers the filters", async () => {
+    holdSearches();
     // a full page, so the listing does not know it holds everything
     const listing = await mountLibraryPage({
       total: 128,
@@ -3671,8 +4184,18 @@ describe("ItemsListing library toolbar", () => {
     // the page's count request is not told about a search
     await listing.find('button[aria-label="search"]').trigger("click");
     await listing.find("input").setValue("be");
-    await flushPromises();
+    await waitForSearch();
 
     expect(listing.find(".toolbar-stub").text()).not.toContain("128");
+  });
+
+  it("asks for the letter index only for a user who turned it on", async () => {
+    const loadLetterIndex = vi.fn().mockResolvedValue([]);
+    await mountLibraryPage({ loadLetterIndex });
+    expect(loadLetterIndex).not.toHaveBeenCalled();
+
+    store.currentUser = user({ preferences: { show_letter_index: true } });
+    await mountLibraryPage({ loadLetterIndex });
+    expect(loadLetterIndex).toHaveBeenCalled();
   });
 });

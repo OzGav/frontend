@@ -1,10 +1,13 @@
 import ArtistIcon from "@/components/icons/ArtistIcon.vue";
 import GenreIcon from "@/components/icons/GenreIcon.vue";
 import { setUserPreference } from "@/composables/userPreferences";
+import { liveSourcesAvailable } from "@/helpers/live_sources";
+import { api } from "@/plugins/api";
 import { Scope } from "@/plugins/api/interfaces";
 import { authManager } from "@/plugins/auth";
 import { store } from "@/plugins/store";
 import {
+  AudioLines,
   BookAudio,
   Compass,
   Disc3,
@@ -14,6 +17,7 @@ import {
   MicVocal,
   Music2,
   PartyPopper,
+  Piano,
   Podcast,
   Radio,
   Search,
@@ -141,6 +145,15 @@ const MENU_ITEM_REGISTRY: MenuItemDefinition[] = [
     group: "library",
   },
   {
+    id: "classical",
+    label: "classical",
+    icon: Piano,
+    path: "/classical",
+    isLibraryNode: true,
+    group: "library",
+    disabled: () => store.hasClassicalContent === false,
+  },
+  {
     id: "audiobooks",
     label: "audiobooks",
     icon: BookAudio,
@@ -165,6 +178,16 @@ const MENU_ITEM_REGISTRY: MenuItemDefinition[] = [
     path: "/radios",
     isLibraryNode: true,
     group: "library",
+  },
+  {
+    id: "live_sources",
+    label: "live_sources",
+    icon: AudioLines,
+    path: "/live-sources",
+    isLibraryNode: true,
+    group: "library",
+    available: () =>
+      liveSourcesAvailable(store.hasLiveSources, Object.values(api.players)),
   },
   {
     id: "genres",

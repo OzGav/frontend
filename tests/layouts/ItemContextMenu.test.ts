@@ -1,6 +1,6 @@
 import ItemContextMenu from "@/layouts/default/ItemContextMenu.vue";
 import type { ContextMenuDialogEvent } from "@/plugins/eventbus";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { markRaw, nextTick } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -136,6 +136,76 @@ describe("ItemContextMenu", () => {
     wrapper.unmount();
   });
 
+  // the menu can open under a held right button or long-press finger; a menu
+  // item selects on a pointerup that is not default-prevented
+  it("ignores the release of the press that opened it, not a later one", async () => {
+    const wrapper = mountContextMenu();
+    eventHandlers.get("contextmenu")?.({
+      items: [{ label: "exclude_genre" }],
+      posX: 10,
+      posY: 20,
+    });
+    await nextTick();
+    await nextTick();
+    // the menu is not attached, so the presses go where the document sees them
+    const menu = document.body;
+    const release = () => {
+      const event = new PointerEvent("pointerup", {
+        bubbles: true,
+        cancelable: true,
+      });
+      menu.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(release()).toBe(true);
+    menu.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(release()).toBe(false);
+    wrapper.unmount();
+  });
+
+  // the same, through reka's own menu item: what the stubs above stand in for
+  it("does not pick the item under the press that opened the real menu", async () => {
+    const action = vi.fn();
+    const wrapper = mount(ItemContextMenu, {
+      attachTo: document.body,
+      global: {
+        mocks: { $t: (key: string) => key },
+        stubs: { PlayerIcon: passthroughStub },
+      },
+    });
+    eventHandlers.get("contextmenu")?.({
+      items: [{ label: "exclude_genre", action }],
+      posX: 10,
+      posY: 20,
+    });
+    await flushPromises();
+    const item = document.querySelector<HTMLElement>("[role=menuitem]")!;
+    // reka reads currentTarget after a tick; a browser runs that tick while
+    // the event is still dispatching, jsdom only once it has finished
+    const pointer = (type: string) => {
+      const event = new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerType: "mouse",
+      });
+      Object.defineProperty(event, "currentTarget", { value: item });
+      item.dispatchEvent(event);
+    };
+
+    pointer("pointerup");
+    await flushPromises();
+    expect(action).not.toHaveBeenCalled();
+
+    // a fresh press then picks it, which reka finishes with the click
+    pointer("pointerdown");
+    pointer("pointerup");
+    item.click();
+    await flushPromises();
+    expect(action).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
   it("renders a subComponent item as a popout with its props", async () => {
     const popout = markRaw({
       props: ["playerId"],
@@ -159,6 +229,92 @@ describe("ItemContextMenu", () => {
     // menuItemLabel resolves the label through the real i18n catalog
     expect(wrapper.text()).toContain("MilkDrop visualizer");
     expect(wrapper.get("[data-test-popout]").text()).toBe("kitchen");
+    wrapper.unmount();
+  });
+
+  it("shows the text of an item as it is, never as a translation", async () => {
+    const wrapper = mountContextMenu();
+    eventHandlers.get("contextmenu")?.({
+      items: [
+        { label: "provider_menu_action/demo/a", text: "show_info" },
+        {
+          label: "provider_menu_action/demo/b",
+          text: "{0} @:show_info <b>bold</b>",
+        },
+      ],
+      posX: 10,
+      posY: 20,
+    });
+    await nextTick();
+    await nextTick();
+
+    const rows = wrapper.findAll("span.truncate").map((row) => row.text());
+    expect(rows).toEqual(["show_info", "{0} @:show_info <b>bold</b>"]);
+    expect(wrapper.find("b").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("shows a plugin's entries as they are in a submenu under its name, cut off as the other entries", async () => {
+    // a translated label may be 80 characters long
+    const long =
+      "Ask the demo plugin about this track and all it knows about it, all at once, now";
+    expect(long).toHaveLength(80);
+    const wrapper = mountContextMenu();
+    eventHandlers.get("contextmenu")?.({
+      items: [
+        {
+          label: "provider_menu/demo",
+          text: "{0} @:show_info",
+          subItems: [
+            { label: "provider_menu_action/demo/a", text: long },
+            {
+              label: "provider_menu_action/demo/b",
+              text: "Send to the frame",
+              disabled: true,
+            },
+          ],
+        },
+      ],
+      posX: 10,
+      posY: 20,
+    });
+    await nextTick();
+    await nextTick();
+
+    const lines = wrapper.findAll("span.truncate");
+    expect(lines.map((line) => line.text())).toEqual([
+      "{0} @:show_info",
+      long,
+      "Send to the frame",
+    ]);
+    expect(lines.every((line) => line.classes().includes("min-w-0"))).toBe(
+      true,
+    );
+    // the submenu is capped as the menu, so a long entry is cut off on a phone
+    expect(lines[1].element.parentElement!.parentElement!.classList).toContain(
+      "max-w-[min(92vw,350px)]",
+    );
+    expect(lines[2].element.parentElement!.getAttribute("disabled")).toBe(
+      "true",
+    );
+    wrapper.unmount();
+  });
+
+  it("keeps a long menu within the room the screen leaves, scrolling the rest", async () => {
+    const wrapper = mountContextMenu();
+    eventHandlers.get("contextmenu")?.({
+      items: [{ label: "show_info" }],
+      posX: 10,
+      posY: 20,
+    });
+    await nextTick();
+
+    expect(wrapper.get("[data-item-context-menu]").classes()).toEqual(
+      expect.arrayContaining([
+        "max-h-[min(85vh,var(--reka-dropdown-menu-content-available-height))]",
+        "overflow-y-auto",
+      ]),
+    );
     wrapper.unmount();
   });
 });

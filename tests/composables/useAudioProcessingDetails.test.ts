@@ -16,6 +16,8 @@ import {
   AudioQuality,
   ContentType,
   CrossfadeMode,
+  type DSPFilter,
+  DSPFilterType,
   DSPState,
   type ItemMapping,
   MediaType,
@@ -72,6 +74,8 @@ const dependencies: AudioProcessingDetailsDependencies = {
   getPlayerName: (player) => player.name,
   players: makePlayers(),
   canOpenSettings: true,
+  expertMode: false,
+  loadDSPConfig: vi.fn(),
 };
 
 beforeEach(() => {
@@ -80,6 +84,8 @@ beforeEach(() => {
   dependencies.players = makePlayers();
   dependencies.getPlayerName = (player) => player.name;
   dependencies.canOpenSettings = true;
+  dependencies.expertMode = false;
+  vi.mocked(dependencies.loadDSPConfig).mockReset();
   presetNames.clear();
   presetNames.set("preset-1", "Living room");
   irNames.clear();
@@ -95,7 +101,7 @@ describe("buildAudioProcessingDetailsDisplay", () => {
       providerIconDomain: "test--instance",
     });
     expect(display.inputStages[1]).toMatchObject({
-      title: "FLAC",
+      title: "Lossless, compressed",
       icon: FileIcon,
     });
     expect(display.inputStages[0].subtitleParts).toBeUndefined();
@@ -505,6 +511,108 @@ describe("buildAudioProcessingDetailsDisplay", () => {
     }
   });
 
+  it("links the gain rows to their own DSP stages", () => {
+    const display = buildDisplay({
+      outputs: [
+        audioOutputDetails({
+          player_ids: ["airplay-kitchen"],
+          dsp: audioDSPDetails({
+            state: DSPState.ENABLED,
+            input_gain: -3,
+            output_gain: 2,
+          }),
+          output_format: makeFormat(),
+        }),
+      ],
+    });
+    const linkOf = (key: string) =>
+      display.outputPaths[0].stages.find((stage) => stage.key === key)?.link
+        ?.to;
+
+    expect(linkOf("dsp-input-gain-0")).toEqual({
+      name: "editplayerdsp",
+      params: { playerId: "kitchen" },
+      query: { stage: "input" },
+    });
+    expect(linkOf("dsp-output-gain-0")).toEqual({
+      name: "editplayerdsp",
+      params: { playerId: "kitchen" },
+      query: { stage: "output" },
+    });
+  });
+
+  describe("a filter row's link", () => {
+    const peq = (preamp: number): DSPFilter => ({
+      type: DSPFilterType.PARAMETRIC_EQ,
+      enabled: true,
+      preamp,
+      per_channel_preamp: {},
+      bands: [],
+    });
+    const hiddenFilters: DSPFilter[] = [
+      { type: DSPFilterType.BALANCE, enabled: true, balance: 0 },
+      { type: DSPFilterType.GAIN, enabled: false, gain: 3 },
+    ];
+    const dspPage = (stage?: string) => ({
+      name: "editplayerdsp",
+      params: { playerId: "kitchen" },
+      ...(stage === undefined ? {} : { query: { stage } }),
+    });
+
+    // the link of each shown filter, with the player's config holding `config`
+    function filterLinks(shown: DSPFilter[], config: DSPFilter[]) {
+      vi.mocked(dependencies.loadDSPConfig).mockResolvedValue({
+        enabled: true,
+        filters: config,
+        input_gain: 0,
+        output_gain: 0,
+      });
+      const display = buildDisplay({
+        outputs: [
+          audioOutputDetails({
+            player_ids: ["airplay-kitchen"],
+            dsp: audioDSPDetails({ state: DSPState.ENABLED, filters: shown }),
+            output_format: makeFormat(),
+          }),
+        ],
+      });
+      return display.outputPaths[0].stages
+        .filter((stage) => stage.key.startsWith("dsp-filter-"))
+        .map((stage) => stage.link!);
+    }
+
+    it("opens the filter past the ones the signal path leaves out", async () => {
+      const [link] = filterLinks([peq(-2)], [...hiddenFilters, peq(-2)]);
+
+      expect(link.to).toEqual(dspPage());
+      expect(await link.resolve?.()).toEqual(dspPage("2"));
+      expect(dependencies.loadDSPConfig).toHaveBeenCalledWith("kitchen");
+    });
+
+    it("opens the same occurrence of identical filters", async () => {
+      const links = filterLinks(
+        [peq(-2), peq(-2)],
+        [peq(-2), ...hiddenFilters, peq(-2)],
+      );
+
+      expect(await links[0].resolve?.()).toEqual(dspPage("0"));
+      expect(await links[1].resolve?.()).toEqual(dspPage("3"));
+    });
+
+    it("opens the default stage when the filter has changed", async () => {
+      const [link] = filterLinks([peq(-2)], [peq(-5)]);
+
+      expect(await link.resolve?.()).toEqual(dspPage());
+    });
+
+    it("opens the default stage when the config fails to load", async () => {
+      const [link] = filterLinks([peq(-2)], [peq(-2)]);
+      vi.mocked(dependencies.loadDSPConfig).mockRejectedValue(new Error());
+
+      expect(await link.resolve?.()).toEqual(dspPage());
+    });
+  });
+
   it("does not link the DSP rows of an output to several speakers", () => {
     const display = buildDisplay({
       outputs: [
@@ -543,7 +651,7 @@ describe("buildAudioProcessingDetailsDisplay", () => {
     const expected = linked
       ? {
           to: { name: "editqueue", params: { queueId: "queue-1" } },
-          label: "Open queue settings",
+          label: "Open playback settings",
         }
       : undefined;
 
@@ -1005,6 +1113,7 @@ describe("buildAudioProcessingDetailsDisplay", () => {
       sample_rate: 44100,
       bit_rate: 1234,
     });
+    dependencies.expertMode = true;
     const chain: Partial<AudioProcessingChain> = {
       queue_processing: audioQueueProcessing({
         normalization: audioNormalizationDetails({
@@ -1021,13 +1130,15 @@ describe("buildAudioProcessingDetailsDisplay", () => {
             input_gain: -1.5,
             output_gain: 2.25,
           }),
-          output_format: format,
+          output_format: makeFormat({ sample_rate: 44100 }),
         }),
       ],
     };
 
     const english = buildDisplay(chain, format);
-    expect(english.inputStages[1].subtitleParts).toContain("44.1 kHz");
+    expect(english.outputPaths[0].stages.at(-1)?.subtitleParts).toContain(
+      "44.1 kHz",
+    );
     expect(english.inputStages[1].subtitleParts).toContain("1,234 kbps");
     expect(english.processingStages[0].details).toContain(
       "Measured loudness: -12.5 LUFS",
@@ -1038,7 +1149,9 @@ describe("buildAudioProcessingDetailsDisplay", () => {
 
     dependencies.locale = "de-DE";
     const german = buildDisplay(chain, format);
-    expect(german.inputStages[1].subtitleParts).toContain("44,1 kHz");
+    expect(german.outputPaths[0].stages.at(-1)?.subtitleParts).toContain(
+      "44,1 kHz",
+    );
     expect(german.inputStages[1].subtitleParts).toContain("1.234 kbps");
     expect(german.processingStages[0].details).toContain(
       "Measured loudness: -12,5 LUFS",
@@ -1046,6 +1159,181 @@ describe("buildAudioProcessingDetailsDisplay", () => {
     expect(german.processingStages[1].title).toBe("Playback speed: 1,25x");
     expect(german.outputPaths[0].stages[1].title).toBe("Input Gain (-1,5 dB)");
     expect(german.outputPaths[0].stages[2].title).toBe("Output Gain (2,3 dB)");
+  });
+
+  it.each([
+    {
+      label: "PCM",
+      format: {
+        content_type: ContentType.WAV,
+        codec_type: ContentType.PCM_S16LE,
+      },
+      input: "Lossless, uncompressed",
+      output: "Lossless, uncompressed",
+    },
+    {
+      label: "WAV without a codec",
+      format: {
+        content_type: ContentType.WAV,
+        codec_type: ContentType.UNKNOWN,
+      },
+      input: "Lossless, uncompressed",
+      output: "Lossless, uncompressed",
+    },
+    {
+      label: "FLAC",
+      format: { content_type: ContentType.FLAC, codec_type: ContentType.FLAC },
+      input: "Lossless, compressed",
+      output: "Lossless, compressed",
+    },
+    {
+      label: "ALAC",
+      format: { content_type: ContentType.M4A, codec_type: ContentType.ALAC },
+      input: "Lossless, compressed",
+      output: "Lossless, compressed",
+    },
+    {
+      label: "AAC",
+      format: { content_type: ContentType.M4A, codec_type: ContentType.AAC },
+      input: "Compressed",
+      output: "High quality, compressed",
+    },
+    {
+      label: "MP3",
+      format: {
+        content_type: ContentType.MP3,
+        codec_type: ContentType.UNKNOWN,
+      },
+      input: "Compressed",
+      output: "High quality, compressed",
+    },
+    {
+      label: "a container without a codec",
+      format: {
+        content_type: ContentType.OGG,
+        codec_type: ContentType.UNKNOWN,
+      },
+      input: "OGG",
+      output: "OGG",
+    },
+    {
+      label: "an unknown codec",
+      format: {
+        content_type: ContentType.UNKNOWN,
+        codec_type: ContentType.UNKNOWN,
+      },
+      input: "Unknown format",
+      output: "Unknown format",
+    },
+  ])("names $label by its quality level", ({ format, input, output }) => {
+    const audio = makeFormat(format);
+
+    const display = buildDisplay(
+      { outputs: [audioOutputDetails({ output_format: audio })] },
+      audio,
+    );
+
+    expect(display.inputStages[1].title).toBe(input);
+    expect(display.outputPaths[0].stages.at(-1)?.title).toBe(output);
+  });
+
+  it("keeps the unknown title for an output without a format", () => {
+    const display = buildDisplay({
+      outputs: [audioOutputDetails({ output_format: null })],
+    });
+
+    expect(display.outputPaths[0].stages.at(-1)?.title).toBe("Unknown format");
+  });
+
+  it("leaves the technical details of a format to its info popover", () => {
+    const format = makeFormat({ sample_rate: 44100 });
+
+    const display = buildDisplay(
+      { outputs: [audioOutputDetails({ output_format: format })] },
+      format,
+    );
+
+    for (const stage of [
+      display.inputStages[1],
+      display.outputPaths[0].stages.at(-1),
+    ]) {
+      expect(stage?.subtitleParts).toBeUndefined();
+      expect(stage?.details?.slice(0, 2)).toEqual([
+        "Codec: FLAC",
+        "Container: FLAC",
+      ]);
+    }
+  });
+
+  it("shows the samples of a lossless format under the level in expert mode", () => {
+    dependencies.expertMode = true;
+    const format = makeFormat({ sample_rate: 44100, bit_rate: 1411 });
+
+    const display = buildDisplay(
+      { outputs: [audioOutputDetails({ output_format: format })] },
+      format,
+    );
+
+    for (const stage of [
+      display.inputStages[1],
+      display.outputPaths[0].stages.at(-1),
+    ]) {
+      expect(stage).toMatchObject({
+        title: "Lossless, compressed",
+        subtitleParts: ["44.1 kHz", "16-bit", "Stereo"],
+      });
+    }
+  });
+
+  it("shows the codec and bit rate of a lossy format under the level in expert mode", () => {
+    dependencies.expertMode = true;
+    const format = makeFormat({
+      content_type: ContentType.MP3,
+      codec_type: ContentType.MP3,
+      sample_rate: 44100,
+      bit_rate: 320,
+    });
+
+    const display = buildDisplay(
+      { outputs: [audioOutputDetails({ output_format: format })] },
+      format,
+    );
+
+    expect(display.inputStages[1]).toMatchObject({
+      title: "Compressed",
+      subtitleParts: ["MP3", "320 kbps"],
+    });
+    expect(display.outputPaths[0].stages.at(-1)).toMatchObject({
+      title: "High quality, compressed",
+      subtitleParts: ["MP3", "320 kbps"],
+    });
+  });
+
+  it("names a lossy format without a bit rate by its codec alone in expert mode", () => {
+    dependencies.expertMode = true;
+    const format = makeFormat({
+      content_type: ContentType.M4A,
+      codec_type: ContentType.AAC,
+    });
+
+    expect(buildDisplay({}, format).inputStages[1]).toMatchObject({
+      title: "Compressed",
+      subtitleParts: ["AAC"],
+    });
+  });
+
+  it("keeps the codec as the title without a level in expert mode", () => {
+    dependencies.expertMode = true;
+    const format = makeFormat({
+      content_type: ContentType.OGG,
+      codec_type: ContentType.UNKNOWN,
+      sample_rate: 44100,
+    });
+
+    expect(buildDisplay({}, format).inputStages[1]).toMatchObject({
+      title: "OGG",
+      subtitleParts: ["44.1 kHz", "16-bit", "Stereo"],
+    });
   });
 
   it("updates number formatting when the selected locale changes", async () => {

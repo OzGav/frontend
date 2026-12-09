@@ -6,6 +6,7 @@
     :show-provider="false"
     :show-favorites-only-filter="true"
     :load-paged-data="loadItems"
+    :load-letter-index="loadLetterIndex"
     :show-album-artists-only-filter="true"
     :update-available="updateAvailable"
     :title="$t('artists')"
@@ -18,12 +19,17 @@
     :restore-state="true"
     :total="total"
     :show-provider-filter="true"
-  />
+  >
+    <template #empty>
+      <LibraryEmptyState :media-type="MediaType.ARTIST" />
+    </template>
+  </ItemsListing>
 </template>
 
 <script setup lang="ts">
 import ArtistIcon from "@/components/icons/ArtistIcon.vue";
 import ItemsListing, { LoadDataParams } from "@/components/ItemsListing.vue";
+import LibraryEmptyState from "@/components/LibraryEmptyState.vue";
 import { onLibrarySyncCompleted } from "@/composables/useLibrarySync";
 import { useListingTotal } from "@/composables/useListingTotal";
 import api from "@/plugins/api";
@@ -59,7 +65,21 @@ const loadItems = async function (params: LoadDataParams) {
     params.provider && params.provider.length > 0 ? params.provider : undefined,
     params.genreIds,
     ArtistType.SINGER,
+    params.randomSeed,
   );
+};
+
+const loadLetterIndex = function (params: LoadDataParams) {
+  return api.getLibraryLetterIndex("artists", {
+    favorite: params.favoritesOnly || undefined,
+    search: params.search,
+    sort_field: params.sortField,
+    sort_direction: params.sortDirection,
+    album_artists_only: params.albumArtistsFilter,
+    provider: params.provider?.length ? params.provider : undefined,
+    genre: params.genreIds,
+    artist_type: ArtistType.SINGER,
+  });
 };
 
 const setTotals = async function (params: LoadDataParams) {

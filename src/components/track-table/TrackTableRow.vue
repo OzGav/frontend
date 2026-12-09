@@ -1,10 +1,12 @@
 <template>
   <div
-    v-hold="onMenu"
+    v-hold="onHold"
     :class="[TRACK_TABLE_GRID_CLASS, { 'opacity-30': !isAvailable }]"
     class="group h-14 cursor-pointer rounded-md hover:bg-accent"
     :style="{ gridTemplateColumns: gridTemplate }"
+    @touchstart.passive="onTouchStart"
     @click="onClick"
+    @click.capture="swallowClickAfterHold"
     @click.right.prevent="onMenu"
   >
     <template v-for="column in columns" :key="column">
@@ -129,6 +131,13 @@
         <template v-else>{{ audioMetadata?.musical_key }}</template>
       </div>
 
+      <div
+        v-else-if="column === 'energy'"
+        class="text-sm tabular-nums text-muted-foreground"
+      >
+        {{ audioMetadata?.energy_level }}
+      </div>
+
       <!-- on hover-capable devices only a favorite shows its heart until the row is hovered -->
       <div
         v-else-if="column === 'favorite'"
@@ -153,6 +162,7 @@
       <div v-else-if="column === 'play'" class="flex justify-center">
         <RowPlayButton
           v-if="showPlay"
+          :item="item"
           :label="playButtonLabel"
           :disabled="disablePlayButton"
           @click="onPlayClick"
@@ -181,6 +191,10 @@ import NowPlayingBadge from "@/components/NowPlayingBadge.vue";
 import RowPlayButton from "@/components/RowPlayButton.vue";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  getEventPosition,
+  useHoldToOpenMenu,
+} from "@/composables/useHoldToOpenMenu";
 import { canHoldFavorite, favoriteState } from "@/helpers/favorites";
 import {
   handleMediaItemClick,
@@ -300,16 +314,27 @@ const menuButtonLabel = computed(
 );
 
 const onClick = function (evt: MouseEvent) {
-  if (props.showCheckboxes) return;
-  handleMediaItemClick(props.item, evt.clientX, evt.clientY, props.parentItem);
+  if (props.showCheckboxes) {
+    emit("select", props.item, !props.isSelected);
+    return;
+  }
+  handleMediaItemClick(
+    props.item,
+    evt.clientX,
+    evt.clientY,
+    props.parentItem,
+    props.sortBy,
+    props.sortField,
+    props.sortDirection,
+  );
 };
 
 const onMenu = function (evt: Event) {
-  const mouseEvt = evt as MouseEvent;
+  const { x, y } = getEventPosition(evt);
   handleMenuBtnClick(
     props.item,
-    mouseEvt.clientX,
-    mouseEvt.clientY,
+    x,
+    y,
     props.parentItem,
     true,
     props.sortBy,
@@ -317,6 +342,9 @@ const onMenu = function (evt: Event) {
     props.sortDirection,
   );
 };
+
+const { onHold, onTouchStart, swallowClickAfterHold } =
+  useHoldToOpenMenu(onMenu);
 
 const onPlayClick = function (evt: MouseEvent) {
   if (props.showCheckboxes) return;

@@ -17,6 +17,7 @@ import { podcastEpisode } from "../fixtures/podcastEpisode";
 import { BUILTIN_ROLE_SCOPES, scopeChecker } from "../fixtures/scopes";
 import { track } from "../fixtures/track";
 import { user } from "../fixtures/user";
+import { work } from "../fixtures/work";
 
 const { apiMock, storeMock } = vi.hoisted(() => ({
   apiMock: {
@@ -321,10 +322,39 @@ describe("FavoriteMenu", () => {
 
   // the player bar hands over whatever is playing, including a type the
   // server keeps no favorite state for
-  it("offers only 'add to playlist' for a podcast episode", () => {
-    const wrapper = mountMenu(podcastEpisode());
+  it("opens the playlist dialog straight away for a podcast episode", async () => {
+    const item = podcastEpisode();
+    const wrapper = mountMenu(item);
 
-    expect(entryLabels(wrapper)).toEqual(["add_playlist"]);
+    expect(entryLabels(wrapper)).toEqual([]);
+    const trigger = wrapper.get(TRIGGER);
+    expect(trigger.attributes("aria-label")).toBe("add_playlist");
+    await trigger.trigger("click");
+
+    expect(eventbus.emit).toHaveBeenCalledWith("playlistdialog", {
+      items: [item],
+    });
+  });
+
+  // nothing uses a dislike on a work, so liking is its only action
+  it("toggles a work's like straight from the heart, with no menu", async () => {
+    const item = work();
+    const wrapper = mountMenu(item);
+
+    expect(wrapper.find(".dropdown-item").exists()).toBe(false);
+    expect(wrapper.get(TRIGGER).attributes("aria-label")).toBe("favorites_add");
+    await wrapper.get(TRIGGER).trigger("click");
+    await flushPromises();
+    expect(apiMock.addItemToFavorites).toHaveBeenCalledWith(item);
+    expect(wrapper.get(TRIGGER).attributes("data-active")).toBe("true");
+
+    await wrapper.get(TRIGGER).trigger("click");
+    await flushPromises();
+    expect(apiMock.removeItemFromFavorites).toHaveBeenCalledWith(
+      item.media_type,
+      item.item_id,
+    );
+    expect(wrapper.get(TRIGGER).attributes("data-active")).toBeUndefined();
   });
 
   it("renders no trigger for an item that offers nothing at all", () => {

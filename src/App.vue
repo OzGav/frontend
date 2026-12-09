@@ -1,5 +1,10 @@
 <template>
-  <Toaster rich-colors close-button />
+  <!-- the fullscreen player covers the bars, so toasts keep to the bottom there -->
+  <Toaster
+    rich-colors
+    close-button
+    :class="store.showFullscreenPlayer ? undefined : 'toaster--above-bars'"
+  />
 
   <!-- Only the public web app can reach a server older than this frontend supports -->
   <ServerOutdated v-if="api.serverOutdated" />
@@ -52,6 +57,8 @@ import HomeAssistantMenuButton from "@/components/HomeAssistantMenuButton.vue";
 import ServerOutdated from "@/components/ServerOutdated.vue";
 import { Toaster } from "@/components/ui/sonner";
 import { loadRoles } from "@/composables/roles";
+import { trackLiveSources } from "@/composables/useLiveSources";
+import { onLibrarySyncCompleted } from "@/composables/useLibrarySync";
 import { useReconnectGrace } from "@/composables/useReconnectGrace";
 import { initGlobalShortcutsSync } from "@/composables/useShortcuts";
 import { useThemePreference } from "@/composables/useThemePreference";
@@ -75,11 +82,17 @@ import {
   resetMediaSession,
 } from "@/helpers/mediaSession";
 import { api, ConnectionState } from "@/plugins/api";
-import { CoreState, EventType, Scope } from "@/plugins/api/interfaces";
+import {
+  CoreState,
+  EventType,
+  MediaType,
+  Scope,
+} from "@/plugins/api/interfaces";
 import { toast } from "vue-sonner";
 import { getDeviceName } from "@/plugins/api/helpers";
 import authManager from "@/plugins/auth";
-import { i18n, resolveLocale } from "@/plugins/i18n";
+import { canonicalizeLocale, i18n, resolveLocale } from "@/plugins/i18n";
+import { hasClassicalContent } from "@/services/classical";
 import { store } from "@/plugins/store";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -116,6 +129,7 @@ import {
   useFirstRunSetup,
 } from "@/composables/useFirstRunSetup";
 import { useOnboarding } from "@/composables/useOnboarding";
+import { offerOnboardingSurvey } from "@/composables/useOnboardingSurvey";
 
 const router = useRouter();
 // the wizard for a fresh install and the welcome for a new member both open as
@@ -420,6 +434,9 @@ const completeInitialization = async () => {
     store.libraryPodcastsCount = await api.getLibraryPodcastsCount();
     store.libraryAudiobooksCount = await api.getLibraryAudiobooksCount();
     store.libraryGenresCount = await api.getLibraryGenresCount();
+    trackLiveSources();
+    // a failed check hides the Classical menu instead of stopping start-up
+    store.hasClassicalContent = await hasClassicalContent().catch(() => false);
   } else if (isDashboardViewer) {
     console.debug("[App] Dashboard viewer - fetching player/queue state only");
     // Dashboards render live player/queue state, which regular guests don't need
@@ -450,6 +467,8 @@ const completeInitialization = async () => {
     // the app once; everyone else finds the welcome again in the settings,
     // whenever they want it
     openOnboarding();
+  } else {
+    offerOnboardingSurvey();
   }
   // Don't push to any route here - let the router handle navigation naturally
   // from the URL hash. The router config already redirects "/" to "/discover"
@@ -546,6 +565,21 @@ onMounted(async () => {
         }
       }
     },
+  );
+
+  // the theme follows its preference as soon as that changes
+  watch(
+    () => store.currentUser?.preferences?.theme,
+    () => setTheme(),
+  );
+
+  // screen readers pick their voice from the document language
+  watch(
+    () => i18n.global.locale.value,
+    (locale) => {
+      document.documentElement.lang = canonicalizeLocale(locale as string);
+    },
+    { immediate: true },
   );
 
   // Push UI locale changes to the server so server-provided strings (config labels, media/folder
@@ -694,8 +728,23 @@ onMounted(async () => {
   });
 });
 
+// A track sync can bring the first classical tracks or remove the last ones.
+const stopClassicalContentRefresh = onLibrarySyncCompleted(
+  MediaType.TRACK,
+  async () => {
+    if (authManager.isGuestAccessSession() || authManager.isDashboardViewer()) {
+      return;
+    }
+    // a failed check keeps the Classical menu as it is
+    store.hasClassicalContent = await hasClassicalContent().catch(
+      () => store.hasClassicalContent,
+    );
+  },
+);
+
 onUnmounted(() => {
   unsubscribeFromHAProperties();
+  stopClassicalContentRefresh();
 });
 
 function applyForceMobileLayout() {

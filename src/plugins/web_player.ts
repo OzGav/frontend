@@ -27,6 +27,10 @@ export enum WebPlayerMode {
 // The party guest view drives this flag from party/config.
 export const partyListenInEnabled = ref(false);
 
+// This browser's own output level, applied locally by SendspinPlayer.vue so
+// guests can adjust it without player command access.
+export const webPlayerOutput = reactive({ volume: 100, muted: false });
+
 // Helper to check if a mode is a playback mode (handles actual audio)
 export const isPlaybackMode = (mode: WebPlayerMode) =>
   mode === WebPlayerMode.SENDSPIN_ONLY ||
@@ -36,13 +40,19 @@ export const isPlaybackMode = (mode: WebPlayerMode) =>
 // audio output from within a user gesture. Listen-in audio starts
 // asynchronously, so iOS would otherwise block it; priming during the gesture
 // keeps playback reliable. See SendspinPlayer.vue and useListenIn.
-let audioUnlockHandler: (() => boolean) | null = null;
+// The handler returns false when no audio output is ready, or else a promise
+// that settles with whether the unlock succeeded.
+export type WebPlayerAudioUnlock = () => Promise<boolean> | false;
 
-export function registerWebPlayerAudioUnlock(handler: () => boolean): void {
+let audioUnlockHandler: WebPlayerAudioUnlock | null = null;
+
+export function registerWebPlayerAudioUnlock(
+  handler: WebPlayerAudioUnlock,
+): void {
   audioUnlockHandler = handler;
 }
 
-export function clearWebPlayerAudioUnlock(handler: () => boolean): void {
+export function clearWebPlayerAudioUnlock(handler: WebPlayerAudioUnlock): void {
   if (audioUnlockHandler === handler) audioUnlockHandler = null;
 }
 
@@ -313,6 +323,9 @@ export const webPlayer = reactive({
   player_id: null as string | null,
   // Monotonic identity for player recreation, including same-ID sessions.
   player_generation: 0,
+  // True once this tab's player has connected and can play listen-in audio,
+  // so listen buttons can wait for it instead of failing.
+  audio_ready: false,
   // If the user interacted with the frontend, required to avoid autoplay restrictions
   interacted: false,
   // Timestamp from when the last update was sent
@@ -393,8 +406,13 @@ export const webPlayer = reactive({
         api.subscribe(
           EventType.PLAYER_REMOVED,
           () => {
-            // Player removed server-side: silently fall back to controls only.
+            // Player removed server-side (its provider reloaded, or it was
+            // deleted): silently fall back to controls only. The tab that
+            // played then re-applies its mode, which brings the player back
+            // when this browser still wants one.
+            const ownedPlayback = isPlaybackMode(this.tabMode);
             this.setTabMode(WebPlayerMode.CONTROLS_ONLY, true);
+            if (ownedPlayback) void queueModeApplication();
           },
           this.player_id,
         ),
@@ -419,7 +437,15 @@ export const webPlayer = reactive({
   // Unlock this browser's audio output from within a user gesture so
   // asynchronously-started listen-in audio can play (notably on iOS).
   primeAudio() {
-    return audioUnlockHandler?.() ?? false;
+    const unlock = audioUnlockHandler?.() ?? false;
+    if (unlock === false) return false;
+    void unlock;
+    return true;
+  },
+  // Like primeAudio, but settles with whether the unlock succeeded. Call it
+  // within the user gesture; awaiting the result may happen afterwards.
+  unlockAudio(): Promise<boolean> {
+    return audioUnlockHandler?.() || Promise.resolve(false);
   },
   timedOutDueToThrottling() {
     return Date.now() - webPlayer.lastUpdate >= TIMEOUT_DURATION_MS;

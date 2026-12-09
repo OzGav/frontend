@@ -8,6 +8,7 @@
     :show-favorites-only-filter="true"
     :show-track-number="false"
     :load-paged-data="loadItems"
+    :load-letter-index="loadLetterIndex"
     :sort-listing="ListingType.LIBRARY_TRACKS"
     library-toolbar
     :show-album="true"
@@ -21,7 +22,14 @@
     :restore-state="true"
     :total="total"
     :show-provider-filter="true"
-  />
+  >
+    <template #empty>
+      <LibraryEmptyState
+        :media-type="MediaType.TRACK"
+        :actions="extraMenuItems"
+      />
+    </template>
+  </ItemsListing>
   <AddManualLink
     v-model="showAddEditDialog"
     :type="MediaType.TRACK"
@@ -32,6 +40,7 @@
 <script setup lang="ts">
 import AddManualLink from "@/components/AddManualLink.vue";
 import ItemsListing, { LoadDataParams } from "@/components/ItemsListing.vue";
+import LibraryEmptyState from "@/components/LibraryEmptyState.vue";
 import type { ToolBarMenuItem } from "@/components/Toolbar.vue";
 import { onLibrarySyncCompleted } from "@/composables/useLibrarySync";
 import { useListingTotal } from "@/composables/useListingTotal";
@@ -110,7 +119,19 @@ const loadItems = async function (params: LoadDataParams) {
     params.sortDirection,
     params.provider && params.provider.length > 0 ? params.provider : undefined,
     params.genreIds,
+    params.randomSeed,
   );
+};
+
+const loadLetterIndex = function (params: LoadDataParams) {
+  return api.getLibraryLetterIndex("tracks", {
+    favorite: params.favoritesOnly || undefined,
+    search: params.search,
+    sort_field: params.sortField,
+    sort_direction: params.sortDirection,
+    provider: params.provider?.length ? params.provider : undefined,
+    genre: params.genreIds,
+  });
 };
 
 const setTotals = async function (params: LoadDataParams) {

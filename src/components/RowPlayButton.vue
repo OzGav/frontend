@@ -14,7 +14,21 @@
     </span>
   </button>
   <button
-    v-else-if="!overlay && isTouch"
+    v-else-if="reserved && !isTouch"
+    type="button"
+    class="flex size-8 shrink-0 items-center justify-center self-center rounded-full opacity-0 outline-none transition-opacity group-hover:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed [&:disabled>span]:opacity-50"
+    :aria-label="label"
+    :disabled="disabled"
+    @click.stop="(evt: MouseEvent) => emit('click', evt)"
+  >
+    <span
+      class="flex size-8 items-center justify-center rounded-full bg-primary text-white"
+    >
+      <Play :size="16" fill="currentColor" :stroke-width="0" />
+    </span>
+  </button>
+  <button
+    v-else-if="showTouchButton"
     type="button"
     class="flex size-7 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
     :aria-label="label"
@@ -30,8 +44,11 @@
 </template>
 
 <script setup lang="ts">
+import { clickPlaysItem } from "@/composables/clickActions";
+import type { MediaItemTypeOrItemMapping } from "@/plugins/api/interfaces";
 import { Play } from "@lucide/vue";
 import { useMediaQuery } from "@vueuse/core";
+import { computed } from "vue";
 
 export interface Props {
   label: string;
@@ -40,10 +57,17 @@ export interface Props {
   // `group`. Otherwise a button of its own in the row, for touch screens where
   // nothing hovers.
   overlay?: boolean;
+  // the row's item: the touch button is left out when tapping the row plays it
+  item?: MediaItemTypeOrItemMapping;
+  // for a row without artwork: a slot of its own at the start of the row,
+  // shown on hover, where the row needs `group`
+  reserved?: boolean;
 }
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   disabled: false,
   overlay: false,
+  item: undefined,
+  reserved: false,
 });
 
 const emit = defineEmits<{
@@ -53,4 +77,12 @@ const emit = defineEmits<{
 // the buttons use v-if, since the !important Tailwind display utilities outrank
 // the inline style v-show sets
 const isTouch = useMediaQuery("(hover: none)");
+
+const showTouchButton = computed(
+  () =>
+    !props.overlay &&
+    !props.reserved &&
+    isTouch.value &&
+    !(props.item && clickPlaysItem(props.item)),
+);
 </script>

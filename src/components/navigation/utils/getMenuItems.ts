@@ -149,7 +149,7 @@ const MENU_ITEM_REGISTRY: MenuItemDefinition[] = [
     path: "/classical",
     isLibraryNode: true,
     group: "library",
-    disabled: () => store.hasClassicalContent === false,
+    available: () => store.hasClassicalContent !== false,
   },
   {
     id: "audiobooks",

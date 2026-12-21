@@ -7,6 +7,7 @@ const { apiMock, storeMock, mockSetUserPreference } = vi.hoisted(() => ({
     currentUser: null as { preferences?: Record<string, unknown> } | null,
     enabledPlugins: new Set<string>(),
     hasLiveSources: false,
+    hasClassicalContent: undefined as boolean | undefined,
   },
   mockSetUserPreference: vi.fn(),
 }));
@@ -80,6 +81,7 @@ describe("getMenuItems (sidebar.menu preference)", () => {
     );
     storeMock.enabledPlugins = new Set<string>();
     storeMock.hasLiveSources = false;
+    storeMock.hasClassicalContent = undefined;
     apiMock.players = {};
     storeMock.currentUser = { preferences: {} };
     vi.mocked(authManager.hasScope).mockImplementation(
@@ -182,6 +184,19 @@ describe("getMenuItems (sidebar.menu preference)", () => {
     apiMock.players = { den: { synced_to: null, source_list: [] } };
 
     expect(getIds()).not.toContain("live_sources");
+  });
+
+  it("leaves out Classical while the library has no classical tracks", () => {
+    storeMock.hasClassicalContent = false;
+
+    expect(getIds()).not.toContain("classical");
+  });
+
+  it("offers Classical unless the library has no classical tracks", () => {
+    expect(getIds()).toContain("classical");
+
+    storeMock.hasClassicalContent = true;
+    expect(getIds()).toContain("classical");
   });
 
   it("offers Live sources below Radio for a live source", () => {

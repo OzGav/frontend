@@ -1226,6 +1226,8 @@ export interface MediaItemMetadata {
   artist_entity_type?: ArtistEntityType | null;
   // ISO 3166-1 code of the country the artist is from, e.g. PL
   country?: string | null;
+  // classical period of a composer
+  period?: Period | null;
 }
 
 interface _MediaItemBase {
@@ -1308,7 +1310,6 @@ export interface StatisticsListeningTimeItem {
 
 export interface Artist extends MediaItem {
   artist_type: ArtistType;
-  period?: Period | null;
   is_classical?: boolean;
 }
 

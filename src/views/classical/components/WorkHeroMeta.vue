@@ -50,7 +50,8 @@ const composerMapping = computed(() => props.work.composers[0]);
 const workDetails = computed(() => {
   const w = props.work;
   return [
-    props.composer?.period && periodLabel(props.composer.period),
+    props.composer?.metadata.period &&
+      periodLabel(props.composer.metadata.period),
     w.catalog_numbers[0],
     w.work_type &&
       w.work_type !== WorkType.OTHER &&

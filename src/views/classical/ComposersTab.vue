@@ -96,7 +96,7 @@ const gridItems = useArtistGridItems({
   details: (c) => ({
     lines: [
       [
-        c.artist.period && periodLabel(c.artist.period),
+        c.artist.metadata.period && periodLabel(c.artist.metadata.period),
         workCountLabel(c.work_count),
       ]
         .filter(Boolean)

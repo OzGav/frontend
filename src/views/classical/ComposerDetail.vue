@@ -124,7 +124,9 @@ const { artist, works, loading } = useClassicalArtistPage(
 // e.g. Romantic · 1810 – 1849 · Poland
 const heroFacts = computed(() =>
   [
-    artist.value?.period ? periodLabel(artist.value.period) : "",
+    artist.value?.metadata.period
+      ? periodLabel(artist.value.metadata.period)
+      : "",
     lifeYearsLabel(artist.value?.metadata.life_span),
     artist.value?.metadata.country
       ? countryLabel(artist.value.metadata.country)

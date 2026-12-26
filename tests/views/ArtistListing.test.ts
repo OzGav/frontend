@@ -69,6 +69,7 @@ vi.mock("@/components/ItemsListing.vue", () => ({
       "loadItems",
       "loadPagedData",
       "sortListing",
+      "defaultSortBy",
       "showFavoritesOnlyFilter",
       "requireProviderSelection",
       "libraryFilterOption",
@@ -77,6 +78,8 @@ vi.mock("@/components/ItemsListing.vue", () => ({
       "providerFilterOptions",
       "showProviderFilter",
       "showAlbumTypeFilter",
+      "albumTypeFilterOptions",
+      "albumTypeOverride",
       "sortKeys",
     ],
     template:
@@ -212,6 +215,36 @@ describe("ArtistListing", () => {
     },
   );
 
+  // a music service hands an artist's releases over newest first
+  it.each(["albums", "singles"])(
+    "opens %s of a music service newest first",
+    async (which) => {
+      const defaultSortBy = listing(await mountListing(which)).props(
+        "defaultSortBy",
+      );
+
+      expect(defaultSortBy(["spotify--abc"])).toBe("release_date:desc");
+      expect(defaultSortBy(["library"])).toBeUndefined();
+    },
+  );
+
+  it("opens the releases of a provider artist newest first", async () => {
+    const defaultSortBy = listing(
+      await mountListing("albums", artist({ provider: "spotify--abc" })),
+    ).props("defaultSortBy");
+
+    expect(defaultSortBy(undefined)).toBe("release_date:desc");
+  });
+
+  it.each(["tracks", "appears_on", "discography"])(
+    "leaves %s on the listing's own default sort",
+    async (which) => {
+      expect(
+        listing(await mountListing(which)).props("defaultSortBy"),
+      ).toBeUndefined();
+    },
+  );
+
   // a provider artist has nothing but its own catalog to show
   it("leaves a provider artist without a source selection", async () => {
     const props = listing(
@@ -280,6 +313,32 @@ describe("ArtistListing", () => {
     expect(props.defaultProvider).toBe("library");
     // a reload of, or a return to, this page must not carry it in again
     expect(mockReplace).toHaveBeenCalledWith({ query: { other: "kept" } });
+  });
+
+  // the artist page's "view all" hands each release listing the source its
+  // shelf shows
+  it("opens the singles listing on a source carried in by the route", async () => {
+    api.providers["spotify--abc"] = {
+      instance_id: "spotify--abc",
+      name: "Spotify",
+      supported_features: [ProviderFeature.ARTIST_ALBUMS],
+    } as ProviderInstance;
+    routeQuery.source = "spotify--abc";
+
+    const props = listing(
+      await mountListing(
+        "singles",
+        artist({
+          provider_mappings: [
+            providerMapping({ provider_instance: "spotify--abc" }),
+          ],
+        }),
+      ),
+    ).props();
+
+    expect(props.providerOverride).toBe("spotify--abc");
+    expect(props.providerFilterOptions).toEqual(["spotify--abc"]);
+    expect(props.defaultProvider).toBe("library");
   });
 
   it("ignores a carried source the listing does not offer", async () => {
@@ -465,7 +524,6 @@ describe("ArtistListing", () => {
     expect(listing(wrapper).props("sortListing")).toBe(
       ListingType.ARTIST_DISCOGRAPHY,
     );
-    expect(listing(wrapper).props("showAlbumTypeFilter")).toBe(false);
     expect(mockGetArtistDiscography).toHaveBeenCalledWith(
       "artist-1",
       "jazz",
@@ -473,7 +531,64 @@ describe("ArtistListing", () => {
       40,
       SortField.YEAR,
       SortDirection.DESC,
+      undefined,
     );
+  });
+
+  it("filters the discography by the release types the artist page offers", async () => {
+    const wrapper = await mountListing(
+      "discography",
+      artist({ item_id: "artist-1" }),
+    );
+
+    expect(listing(wrapper).props("showAlbumTypeFilter")).toBe(true);
+    expect(listing(wrapper).props("albumTypeFilterOptions")).toEqual([
+      AlbumType.ALBUM,
+      AlbumType.SINGLE,
+      AlbumType.EP,
+      AlbumType.COMPILATION,
+      AlbumType.LIVE,
+      AlbumType.SOUNDTRACK,
+    ]);
+
+    await listing(wrapper).props("loadPagedData")({
+      offset: 0,
+      limit: 20,
+      sortBy: "year:desc",
+      search: "",
+      albumType: [AlbumType.LIVE, AlbumType.UNKNOWN, AlbumType.ALBUM],
+    });
+
+    expect(mockGetArtistDiscography).toHaveBeenLastCalledWith(
+      "artist-1",
+      "",
+      20,
+      0,
+      undefined,
+      undefined,
+      [AlbumType.ALBUM, AlbumType.LIVE],
+    );
+  });
+
+  it("starts the discography on the types a link carries", async () => {
+    routeQuery.types = "live,album,bogus";
+    routeQuery.other = "kept";
+
+    const wrapper = await mountListing("discography");
+
+    expect(listing(wrapper).props("albumTypeOverride")).toEqual([
+      AlbumType.ALBUM,
+      AlbumType.LIVE,
+    ]);
+    // a reload of, or a return to, this page must not carry them in again
+    expect(mockReplace).toHaveBeenCalledWith({ query: { other: "kept" } });
+  });
+
+  it("carries no album types in without types in the link", async () => {
+    const wrapper = await mountListing("discography");
+
+    expect(listing(wrapper).props("albumTypeOverride")).toBeUndefined();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it("lists a library artist's appearances as the server sends them", async () => {

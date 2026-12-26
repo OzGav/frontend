@@ -7,7 +7,7 @@
     @click="emit('click', task)"
     @click.right.prevent="(event: Event) => emit('menu', event, task)"
   >
-    <ItemMedia class="self-start">
+    <ItemMedia>
       <div :class="statusIndicatorClass" class="me-0.5">
         <component :is="statusIcon" :class="statusIconClass" />
       </div>
@@ -70,7 +70,9 @@
       </div>
     </ItemContent>
 
-    <ItemActions class="flex-wrap justify-end self-start">
+    <ItemActions
+      class="flex-wrap max-sm:basis-full max-sm:justify-start sm:justify-end"
+    >
       <Badge variant="outline" :class="statusBadgeClass">
         {{ formattedStatus }}
       </Badge>
@@ -103,7 +105,7 @@
 
   <Card
     v-else
-    class="flex h-full min-h-[170px] cursor-pointer flex-col gap-3 py-4 transition duration-200 hover:-translate-y-0.5 hover:shadow-lg"
+    class="flex h-full card-hover min-h-[170px] flex-col gap-3 py-4"
     :class="{ 'opacity-75': isScheduled && !task.schedule?.enabled }"
     @click="emit('click', task)"
   >

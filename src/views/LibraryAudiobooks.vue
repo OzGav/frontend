@@ -22,7 +22,11 @@
     :show-genre-filter="true"
     :show-collapse-collections="true"
     :tool-bar-tabs="artistTabs"
-  />
+  >
+    <template #empty>
+      <LibraryEmptyState :media-type="MediaType.AUDIOBOOK" />
+    </template>
+  </ItemsListing>
 </template>
 
 <script setup lang="ts">
@@ -30,6 +34,7 @@ import ItemsListing, {
   LoadDataParams,
   ToolBarTab,
 } from "@/components/ItemsListing.vue";
+import LibraryEmptyState from "@/components/LibraryEmptyState.vue";
 import { onLibrarySyncCompleted } from "@/composables/useLibrarySync";
 import { useListingTotal } from "@/composables/useListingTotal";
 import api from "@/plugins/api";
@@ -72,6 +77,7 @@ const loadItems = async function (params: LoadDataParams) {
     params.provider && params.provider.length > 0 ? params.provider : undefined,
     params.genreIds,
     params.collapseCollections,
+    params.randomSeed,
   );
 };
 
@@ -95,6 +101,7 @@ const loadItemsAuthorsNarrators = async (
     params.provider && params.provider.length > 0 ? params.provider : undefined,
     params.genreIds,
     artistType,
+    params.randomSeed,
   );
 };
 

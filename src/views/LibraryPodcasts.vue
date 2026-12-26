@@ -19,11 +19,16 @@
     :total="total"
     :show-provider-filter="true"
     :show-genre-filter="true"
-  />
+  >
+    <template #empty>
+      <LibraryEmptyState :media-type="MediaType.PODCAST" />
+    </template>
+  </ItemsListing>
 </template>
 
 <script setup lang="ts">
 import ItemsListing, { LoadDataParams } from "@/components/ItemsListing.vue";
+import LibraryEmptyState from "@/components/LibraryEmptyState.vue";
 import { onLibrarySyncCompleted } from "@/composables/useLibrarySync";
 import { useListingTotal } from "@/composables/useListingTotal";
 import api from "@/plugins/api";
@@ -60,6 +65,7 @@ const loadItems = async function (params: LoadDataParams) {
     params.sortDirection,
     params.provider && params.provider.length > 0 ? params.provider : undefined,
     params.genreIds,
+    params.randomSeed,
   );
 };
 

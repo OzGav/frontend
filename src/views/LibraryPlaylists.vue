@@ -21,11 +21,16 @@
     :restore-state="true"
     :total="total"
     :show-provider-filter="true"
-  />
+  >
+    <template #empty>
+      <LibraryEmptyState :media-type="MediaType.PLAYLIST" />
+    </template>
+  </ItemsListing>
 </template>
 
 <script setup lang="ts">
 import ItemsListing, { LoadDataParams } from "@/components/ItemsListing.vue";
+import LibraryEmptyState from "@/components/LibraryEmptyState.vue";
 import { SMART_PLAYLIST_PROVIDER_DOMAIN } from "@/components/smart_playlist/constants";
 import { ToolBarMenuItem } from "@/components/Toolbar.vue";
 import { onLibrarySyncCompleted } from "@/composables/useLibrarySync";
@@ -73,6 +78,7 @@ const loadItems = async function (params: LoadDataParams) {
     params.sortDirection,
     params.provider && params.provider.length > 0 ? params.provider : undefined,
     params.genreIds,
+    params.randomSeed,
   );
 };
 

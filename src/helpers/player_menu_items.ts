@@ -11,7 +11,16 @@ import {
   Scope,
   PLAYER_CONTROL_NONE,
 } from "@/plugins/api/interfaces";
-import { getPlayerDisplayName, isSelectablePlayer } from "@/helpers/players";
+import {
+  getPlayerDisplayName,
+  getPlayerIcon,
+  getPlayerName,
+  getSourceLabel,
+  isBuiltinPlayer,
+  isSelectablePlayer,
+  isSpeakerPlayer,
+} from "@/helpers/players";
+import { getSourceOwnerName } from "@/helpers/live_sources";
 import { getSleepTimerMenuItem, sleepTimerActive } from "@/helpers/sleep_timer";
 import { resolveExternalSource } from "@/composables/externalSource";
 import { resolveActiveSourceId } from "@/composables/activeSource";
@@ -20,7 +29,7 @@ import { useAudioOverlay } from "@/composables/useAudioOverlay";
 import { visualizerProviderAvailable } from "@/plugins/visualizer-relay";
 import { visualizerEnabledForPlayer } from "@/composables/visualizer/useVisualizer";
 import VisualizerMenuControl from "@/layouts/default/PlayerOSD/VisualizerMenuControl.vue";
-import { Droplet, Megaphone, Sparkles } from "@lucide/vue";
+import { ArrowRightFromLine, Droplet, Megaphone, Sparkles } from "@lucide/vue";
 import { h, markRaw } from "vue";
 import { useHosts } from "@/composables/ai-radio/useHosts";
 import { authManager } from "@/plugins/auth";
@@ -31,6 +40,8 @@ import { getPlayerSetupLabel } from "@/helpers/player_config";
 import { togglePlayerPower } from "@/helpers/player_group_playback";
 import { errorMessage } from "@/helpers/ai_radio";
 import { canUseQueueDj } from "@/helpers/ai_radio_access";
+import { $t } from "@/plugins/i18n";
+import { isPlaybackMode, webPlayer } from "@/plugins/web_player";
 import { toast } from "vue-sonner";
 
 export const getPlayerSetupMenuItem = (
@@ -209,31 +220,57 @@ export const getPlayerMenuItems = (
 
   // transfer queue (both menus; only when the queue is the active source)
   if (playerQueue?.active && playerQueue.items > 0) {
+    const targets = Object.values(api.players)
+      .filter(
+        (p) =>
+          p.player_id != playerQueue!.queue_id &&
+          // this device may pull the queue of the group it is shown in
+          (p.player_id != player.player_id || isBuiltinPlayer(p)) &&
+          isSelectablePlayer(p) &&
+          // the server ungroups a synced target before it moves the queue, so
+          // this device may take the queue of the group it plays in
+          (!p.synced_to || isBuiltinPlayer(p)) &&
+          (!p.hide_in_ui || isBuiltinPlayer(p)),
+      )
+      .sort(
+        (a, b) =>
+          Number(isBuiltinPlayer(b)) - Number(isBuiltinPlayer(a)) ||
+          getPlayerDisplayName(a).localeCompare(
+            getPlayerDisplayName(b),
+            undefined,
+            { sensitivity: "base" },
+          ),
+      );
     menuItems.push({
       label: "transfer_queue",
-      icon: "mdi-swap-horizontal",
-      subItems: Object.values(api.players)
-        .filter(
-          (p) =>
-            p.player_id != playerQueue!.queue_id &&
-            p.player_id != player.player_id &&
-            isSelectablePlayer(p) &&
-            !p.synced_to &&
-            !p.hide_in_ui,
-        )
-        .map((p) => {
-          return {
-            label: getPlayerDisplayName(p),
-            labelArgs: [],
-            action: () => {
+      icon: markRaw(ArrowRightFromLine),
+      subItems: targets.map((p, index) => {
+        const next = targets[index + 1];
+        return {
+          // "+N" marks a leader whose group plays the queue too
+          label: getPlayerName(p, Infinity),
+          labelArgs: [],
+          icon: getPlayerIcon(p),
+          separatorAfter:
+            isBuiltinPlayer(p) && next !== undefined && !isBuiltinPlayer(next),
+          action: async () => {
+            // Playback on this tab's web player starts after the transfer, so
+            // start unlocking its audio within this click (iOS keeps it silent
+            // otherwise) and only move the queue once that worked. The
+            // companion app and another tab's player play on their own.
+            if (playsInThisTab(p) && !(await webPlayer.unlockAudio())) {
+              toast.error($t("transfer_queue_no_audio"));
+              return;
+            }
+            try {
               api.queueCommandTransfer(playerQueue!.queue_id, p.player_id);
               store.activePlayerId = p.player_id;
-            },
-          };
-        })
-        .sort((a, b) =>
-          a.label.toUpperCase() > b.label?.toUpperCase() ? 1 : -1,
-        ),
+            } catch {
+              toast.error($t("error_generic"));
+            }
+          },
+        };
+      }),
     });
   }
 
@@ -249,7 +286,7 @@ export const getPlayerMenuItems = (
     });
   }
 
-  // save queue as playlist (queue menu only)
+  // add queue to a new or existing playlist (queue menu only)
   if (
     isQueue &&
     playerQueue?.items &&
@@ -257,10 +294,13 @@ export const getPlayerMenuItems = (
     authManager.hasScope(Scope.LIBRARY_WRITE)
   ) {
     menuItems.push({
-      label: "save_queue_as_playlist",
+      label: "add_queue_to_playlist",
       labelArgs: [],
       action: () => {
-        eventbus.emit("createPlaylist", { queueId: playerQueue!.queue_id });
+        eventbus.emit("playlistdialog", {
+          items: [],
+          queueId: playerQueue!.queue_id,
+        });
       },
       icon: "mdi-playlist-plus",
     });
@@ -275,11 +315,14 @@ export const getPlayerMenuItems = (
       label: "select_source",
       labelArgs: [],
       icon: "mdi-import",
+      // sources of different players may share a name: the id keeps each entry
+      // unique and the line with the owning player tells them apart
       subItems: selectableSources
         .map((s) => {
           return {
-            label: s.name,
-            labelArgs: [],
+            label: s.id,
+            text: getSourceLabel(player, s),
+            subtitle: getSourceOwnerName(s, api.players),
             disabled: s.id == player.active_source,
             selected: s.id == player.active_source,
             action: () => {
@@ -287,8 +330,10 @@ export const getPlayerMenuItems = (
             },
           };
         })
-        .sort((a, b) =>
-          a.label.toUpperCase() > b.label?.toUpperCase() ? 1 : -1,
+        .sort(
+          (a, b) =>
+            a.text.localeCompare(b.text) ||
+            (a.subtitle ?? "").localeCompare(b.subtitle ?? ""),
         ),
     });
   }
@@ -408,7 +453,7 @@ export const getPlayerMenuItems = (
         labelArgs: [],
         action: openSettings(`/settings/editplayer/${player.player_id}`),
       });
-      if (player.type !== PlayerType.GROUP) {
+      if (isSpeakerPlayer(player)) {
         subItems.push({
           label: "settings.category.dsp",
           labelArgs: [],
@@ -426,6 +471,18 @@ export const getPlayerMenuItems = (
 
   return menuItems;
 };
+
+/** Whether the player is (or streams to) the web player this tab plays audio on. */
+function playsInThisTab(
+  player: Pick<Player, "player_id" | "output_protocols">,
+): boolean {
+  const id = webPlayer.player_id;
+  if (!id || !isPlaybackMode(webPlayer.tabMode)) return false;
+  return (
+    player.player_id === id ||
+    player.output_protocols.some((x) => x.output_protocol_id === id)
+  );
+}
 
 /** Assigns (or clears) a queue's AI DJ host, reporting a failed command to the user. */
 async function assignQueueDj(

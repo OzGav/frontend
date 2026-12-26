@@ -140,6 +140,27 @@ export const getProviderIconDomain = function (
   return item.provider;
 };
 
+/** A music service an item is mapped to. */
+export interface MappedService {
+  domain: string;
+  name: string;
+  // the first web page for the item on the service, absent when none of its
+  // mappings has one (a local file's link is its path, which a browser
+  // cannot open)
+  url?: string;
+}
+
+// mirrors isWebUrl, which cannot be imported here: @/helpers/utils pulls in
+// browser-only modules
+const isWebPage = (url: string | null): url is string => {
+  if (!url) return false;
+  try {
+    return ["http:", "https:"].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+};
+
 /**
  * The music services an item is mapped to, named after the service itself.
  *
@@ -149,19 +170,26 @@ export const getProviderIconDomain = function (
  */
 export function mappedServices(item: {
   provider_mappings: ProviderMapping[];
-}): Array<{ domain: string; name: string }> {
-  const seen = new Set<string>();
-  const services: Array<{ domain: string; name: string }> = [];
+}): MappedService[] {
+  const services = new Map<string, MappedService>();
   for (const mapping of item.provider_mappings) {
-    if (seen.has(mapping.provider_domain)) continue;
+    const url = isWebPage(mapping.url) ? mapping.url : undefined;
+    const known = services.get(mapping.provider_domain);
+    if (known) {
+      known.url ??= url;
+      continue;
+    }
     const name =
       api.getProviderManifest(mapping.provider_domain)?.name ||
       api.getProvider(mapping.provider_instance)?.name;
     if (!name) continue;
-    seen.add(mapping.provider_domain);
-    services.push({ domain: mapping.provider_domain, name });
+    services.set(mapping.provider_domain, {
+      domain: mapping.provider_domain,
+      name,
+      url,
+    });
   }
-  return services;
+  return [...services.values()];
 }
 
 /**
@@ -210,21 +238,21 @@ export const getProviderRootDomain = function (
     : undefined;
 };
 
-// the provider a discography release carries while it is on none of the user's
-// music services
-export const MUSICBRAINZ_PROVIDER = "musicbrainz";
+// the provider of an item the server knows only by an external id, such as a
+// MusicBrainz id or an ISRC
+export const EXTERNAL_PROVIDER = "external";
 
 /**
- * Whether the item is a MusicBrainz entry rather than one of a music service.
+ * Whether the item is known only by an external id, so not found yet in the
+ * library or on one of the user's music services.
  *
- * The server resolves such an item to the same album on one of the user's
- * music services when it is opened or added to the library, so it can be shown
- * and added but not played as it is.
+ * The server looks such an item up when it is opened, played or added to the
+ * library. Its is_playable flag tells whether it can be played as it is.
  */
-export const isMusicBrainzItem = function (
+export const isExternalItem = function (
   item: MediaItemType | ItemMapping,
 ): boolean {
-  return item.provider === MUSICBRAINZ_PROVIDER;
+  return item.provider === EXTERNAL_PROVIDER;
 };
 
 export const itemIsAvailable = function (
@@ -233,9 +261,11 @@ export const itemIsAvailable = function (
   if (item.media_type == MediaType.FOLDER) return true;
   if (item.media_type == MediaType.COLLECTION && item.provider == "library")
     return true;
+  // library-only items, with no music service behind them
   if (
     (item.media_type == MediaType.GENRE ||
-      item.media_type == MediaType.GENRE_ALIAS) &&
+      item.media_type == MediaType.GENRE_ALIAS ||
+      item.media_type == MediaType.WORK) &&
     item.provider == "library"
   )
     return true;
@@ -246,18 +276,6 @@ export const itemIsAvailable = function (
     }
   } else if ("available" in item) return item.available as boolean;
   return false;
-};
-
-export const getSourceName = function (player: Player) {
-  const source_id = player.active_source || "";
-  // source id is a queue id
-  if (source_id in api.queues) return api.queues[source_id].display_name;
-  for (const source of player.source_list) {
-    if (source_id == source.id) {
-      return source.name;
-    }
-  }
-  return source_id;
 };
 
 /**

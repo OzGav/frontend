@@ -143,7 +143,7 @@ describe("PlayerTrackDetails chapters", () => {
     ).active_source = undefined;
   });
 
-  it("updates the chapter subtitle when the preference is enabled after mount", async () => {
+  it("names the playing chapter with chapter progress off", async () => {
     const details = mountDetails(false);
     const testStore = store as typeof store & {
       currentUser?: { preferences?: Record<string, unknown> };
@@ -167,7 +167,7 @@ describe("PlayerTrackDetails chapters", () => {
       username: "test-user",
       role: "user",
       enabled: true,
-      preferences: { audiobook_chapter_progress: true },
+      preferences: { audiobook_chapter_progress: false },
     } as never;
     testStore.activePlayerQueue = {
       queue_id: "q1",
@@ -272,6 +272,41 @@ describe("PlayerTrackDetails compact mode", () => {
   );
 });
 
+describe("PlayerTrackDetails artwork", () => {
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    store.activePlayer!.current_media!.image_url = null;
+  });
+
+  it("falls back to the player icon when the cover art fails to load", async () => {
+    store.activePlayer!.current_media!.image_url =
+      "https://example.com/missing.jpg";
+    const details = mountDetails(false);
+
+    details.findComponent({ name: "VImg" }).vm.$emit("error");
+    await nextTick();
+
+    expect(details.findComponent({ name: "VImg" }).exists()).toBe(false);
+    expect(details.find(".icon-thumb").exists()).toBe(true);
+  });
+
+  it("shows cover art again when the next track has other artwork", async () => {
+    store.activePlayer!.current_media!.image_url =
+      "https://example.com/missing.jpg";
+    const details = mountDetails(false);
+    details.findComponent({ name: "VImg" }).vm.$emit("error");
+    await nextTick();
+
+    store.activePlayer!.current_media!.image_url =
+      "https://example.com/next.jpg";
+    await nextTick();
+
+    expect(details.findComponent({ name: "VImg" }).exists()).toBe(true);
+    expect(details.find(".icon-thumb").exists()).toBe(false);
+  });
+});
+
 describe("PlayerTrackDetails title", () => {
   afterEach(() => {
     wrapper?.unmount();
@@ -319,6 +354,8 @@ describe("PlayerTrackDetails source badge", () => {
       player_id: "player-1",
       active_source: "player-1",
       source_list: [],
+      active_output_protocol: null,
+      protocols: [],
     });
   });
 
@@ -380,18 +417,14 @@ describe("PlayerTrackDetails source badge", () => {
     ).toBe(true);
   });
 
-  // the compact bar keeps its two shallow lines, so the badge shrinks to its
-  // icon beside the metadata and hands the name to the tooltip
-  it("shrinks the badge to its icon on the compact bar", () => {
+  // the compact bar keeps its two shallow lines for the track; the full screen
+  // player still names the source
+  it("leaves the source off the compact bar", () => {
     playExternalSource();
 
     const details = mountDetails(true);
 
-    const badge = details.get(
-      ".player-track-subtitle-line .player-track-source",
-    );
-    expect(badge.text()).toBe("");
-    expect(badge.attributes("title")).toContain("Line In");
+    expect(details.find(".player-track-source").exists()).toBe(false);
   });
 
   it("leaves an ordinary album on the metadata line", () => {
